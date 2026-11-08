@@ -4,9 +4,10 @@
 !README.md
 !LICENSE
 !_docs/
+_docs/*.lock
 !modules/
 !emblem
 !.gitignore
-
 **/__pycache__/
 *.pyc
+*.lock  # flock lock files (modules/core/filelock.py, N214) - 0 bytes, stay in place

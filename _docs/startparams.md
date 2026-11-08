@@ -56,6 +56,7 @@ Single Source of Truth for all configuration sources: CLI flag, env vars,
 | `telegram_chats` | str | – | Chat-ID whitelist (comma-separated) |
 | `telegram_token` | str | – | Bot token |
 | `telegram_format` | str | `markdown` | TG format: `text` \| `html` \| `markdown` |
+| `telegram_rich` | str | `auto` | Rich table detection (Bot API 10.1): `auto` \| `off` |
 | `colors` | dict | – | role -> 0-255 (roles from modules/core/palette.py `ROLES`) |
 | `tool_emoji` | dict | – | tool -> emoji string (unknown tools fall back to `›`) |
 | `auth` | dict | – | optional per-server access tokens `{url or host:port: token}`, sent as Bearer auth |

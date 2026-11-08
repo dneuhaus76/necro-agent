@@ -3,7 +3,7 @@
 import codecs, hashlib, json, os, select, shutil, signal, socket, subprocess
 import bisect, sys, termios, threading, time, tty
 from pathlib import Path
-VERSION = "0.1.012"  # format: MAJOR.MINOR.PATCH (PATCH 3-stellig, 0-gepaddet)
+VERSION = "0.1.013"  # format: MAJOR.MINOR.PATCH (PATCH 3-stellig, 0-gepaddet)
 def load_cfg():
     """necro.cfg (JSON) from cwd, then from the script dir; env vars take precedence."""
     for d in (Path.cwd(), Path(__file__).resolve().parent):
@@ -720,7 +720,9 @@ class App(KeyHandler):
             return
         verdict = ""
         try:
-            log = (Path(__file__).resolve().parent / "log" / "log.md").read_text(encoding="utf-8")
+            from modules.core.filelock import file_lock  # N214: log.md is written via write_file/edit_file
+            with file_lock(Path(__file__).resolve().parent / "log" / "log.md"):
+                log = (Path(__file__).resolve().parent / "log" / "log.md").read_text(encoding="utf-8")
             for ln in log.splitlines():
                 if "VERDICT:" in ln:
                     verdict = ln.strip().lstrip("- ").strip()
@@ -919,6 +921,7 @@ def main():
         else:
             from modules.io.tg import TelegramBot  # lazy: only when --telegram / NECRO_TELEGRAM=1
             app.tg = TelegramBot(token, fmt=str(CFG.get("telegram_format", "markdown")).lower(),
+                                 rich=str(CFG.get("telegram_rich", "auto")).lower(),
                                  whitelist=TG_CHATS)  # stranger routing + token guard
             app.tg_chats = TG_CHATS  # run summary + stranger alerts
             # once on (re)start, greet the whitelisted chats so the user knows the bot is up

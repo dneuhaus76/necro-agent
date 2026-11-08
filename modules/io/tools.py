@@ -9,6 +9,7 @@ import subprocess
 import threading
 import time
 from pathlib import Path
+from modules.core.filelock import file_lock
 from modules.ui.render import diff_view
 BASH_TIMEOUT = 120  # s, wall-time cap of the bash tool (SSOT: run_bash default, tool description, timeout notes)
 TOOL_OUT_CAP = 8000  # max chars of tool output sent to the model (bash + grep)
@@ -141,8 +142,9 @@ def write_file(path, content):
             return f"error: {cur} is a file (not a directory)"
         cur = cur.parent
     p.parent.mkdir(parents=True, exist_ok=True)
-    with _write_lock(p):
-        _atomic_write(p, content)
+    with file_lock(p):  # inter-process (N214); always flock first, then the thread lock
+        with _write_lock(p):  # intra-process
+            _atomic_write(p, content)
     return f"wrote {len(content)} chars to {p}"
 def edit_file(path, old, new):
     if not old:
@@ -150,9 +152,10 @@ def edit_file(path, old, new):
     p = Path(path).expanduser()
     if p.is_dir():
         return f"error: {p} is a directory"
-    with _write_lock(p):  # read + count + write as one critical section (see _write_lock)
-        s = p.read_text(errors="replace")
-        if (k := s.count(old)) != 1:
-            return f"error: old text found {k}x (exactly 1 required)"
-        _atomic_write(p, s.replace(old, new))
+    with file_lock(p):  # inter-process (N214); always flock first, then the thread lock
+        with _write_lock(p):  # read + count + write as one critical section (see _write_lock)
+            s = p.read_text(errors="replace")
+            if (k := s.count(old)) != 1:
+                return f"error: old text found {k}x (exactly 1 required)"
+            _atomic_write(p, s.replace(old, new))
     return diff_view(s, old, new)
