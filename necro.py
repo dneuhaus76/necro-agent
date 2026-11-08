@@ -3,7 +3,7 @@
 import codecs, hashlib, json, os, select, shutil, signal, socket, subprocess
 import bisect, sys, termios, threading, time, tty
 from pathlib import Path
-VERSION = "0.1.011"  # format: MAJOR.MINOR.PATCH (PATCH 3-stellig, 0-gepaddet)
+VERSION = "0.1.012"  # format: MAJOR.MINOR.PATCH (PATCH 3-stellig, 0-gepaddet)
 def load_cfg():
     """necro.cfg (JSON) from cwd, then from the script dir; env vars take precedence."""
     for d in (Path.cwd(), Path(__file__).resolve().parent):
@@ -38,6 +38,7 @@ def _int(env, cfg_key, default):
         sys.exit(f"necro: {env} (or cfg '{cfg_key}') is not an integer: {v!r}")
 
 MAX_STEPS = _int("NECRO_MAX_STEPS", "max_steps", 25)
+TG_MILESTONE_EVERY = 20  # telegram progress milestone: one message every N steps (was 5)
 # safety breaks for unattended operation (self-loop without user intervention):
 # per-turn wall-clock timeout (100 steps x long tool calls could otherwise run for hours)
 # and a per-session turn cap (the agent can queue its own next prompt via bash/tmux or
@@ -113,13 +114,15 @@ from modules.ui.render import (cw, sw, clean, chunks, fit, emit,
 from modules.core import palette as _palette
 from modules.ui import render as _render
 _render.set_palette(_palette.resolve(CFG.get("colors")))
-# standard marker: user input, input prompt, fallback for unknown tools
+# standard marker: user input + input prompt
 SYM = "›"
+# fallback marker for everything non-user (unknown tool heads)
+SYM_TOOL = "▸"
 # tool emojis - cfg 'tool_emoji' {tool: emoji} overrides the defaults
 TOOL_EMOJI = dict(_palette.EMOJI)
 if isinstance(CFG.get("tool_emoji"), dict):
     TOOL_EMOJI.update({k: v for k, v in CFG["tool_emoji"].items() if isinstance(v, str)})
-PEER_TAG = TOOL_EMOJI.get("peer", "💀") + " peer"  # peer-line prefix (detection + Peer-API)
+PEER_TAG = TOOL_EMOJI["peer"] + " peer"  # peer-line prefix (detection + Peer-API); default via SSOT (palette.EMOJI), cfg 'tool_emoji' overrides
 from modules.ui.render import CHOCOLATE, GREY, DARK, RED, TELEGRAM, EMBLEM  # noqa: E402
 # DB lives in data/ (WAL mode creates -wal/-shm side files that would clutter the project root)
 DB_PATH = Path(os.environ.get("NECRO_DB", str(Path(__file__).resolve().parent / "data" / "necro.db")))  # per Instanz ueberschreibbar
@@ -389,10 +392,10 @@ class App(KeyHandler):
                 for ln in t.strip("\n").split("\n"):
                     L += [emit(l, DARK, "┊ ") for l in wrap_segs([(ln, "i")], w - 2)]
             else:
-                L = [emit([(TOOL_EMOJI.get("thinking", "🧠") + " thinking... (Ctrl-t to show)", "i")], DARK)]  # emoji via SSOT (cfg-overridable)
+                L = [emit([(TOOL_EMOJI["thinking"] + " thinking... (Ctrl-t to show)", "i")], DARK)]  # default via SSOT (palette.EMOJI); cfg 'tool_emoji' overrides
         elif k == "tool":
             head, *body = t.rstrip().split("\n")
-            sym = TOOL_EMOJI.get((head.split() or ["?"])[0], SYM)  # cfg 'tool_emoji' overrides
+            sym = TOOL_EMOJI.get((head.split() or ["?"])[0], SYM_TOOL)  # cfg 'tool_emoji' overrides
             is_edit = head.startswith("edit_file")
             is_recall = head.startswith("recall")
             # recall: compact italic head "recall…" (verbose results stay out of the way);
@@ -610,6 +613,8 @@ class App(KeyHandler):
         self.db_sync()
         self.scroll, self.busy = 0, True
         self.stop.clear()
+        if chat_id is not None:  # telegram: the bot is busy now (cleared with 'done' at turn end)
+            self.tg.send(chat_id, "🕸 busy")
         threading.Thread(target=self.turn, args=() if chat_id is None else (chat_id,), daemon=True).start()
     def clear_session(self):
         """New session: reset blocks + context (shared by TUI /clear, TG /new, Ctrl-C)."""
@@ -735,7 +740,7 @@ class App(KeyHandler):
             return
         if (s := self.tg.stranger()) is not None:  # stranger touched the bot
             chat_id, sender = s
-            self.tg.send(chat_id, "f u & leave me alone")
+            self.tg.send(chat_id, "you are not permitted in this chat")
             for cid in self.tg_chats:  # alert me (ID + name)
                 self.tg.send(cid, f"telegram: stranger {chat_id} ({sender}) touched the bot")
             self.dirty = True
@@ -773,7 +778,7 @@ class App(KeyHandler):
         if chat_id is not None:
             self.tg.typing(chat_id)  # show "typing…" while we work
             threading.Thread(target=ticker, daemon=True).start()
-        tg_milestone = 0  # progress milestone every 5 tool steps (telegram turns only)
+        tg_milestone = 0  # progress milestone every TG_MILESTONE_EVERY steps (telegram turns only)
         try:
             self.turns += 1
             if MAX_TURNS and self.turns > MAX_TURNS:  # per-session turn cap
@@ -803,6 +808,7 @@ class App(KeyHandler):
                 if not calls:
                     self.db_sync()
                     if chat_id is not None:  # final reply of a telegram turn goes back to the chat
+                        self.tg.send(chat_id, "✅ done")
                         self.tg.send(chat_id, text or "(no output)")
                     return
                 tt = time.monotonic()
@@ -830,7 +836,7 @@ class App(KeyHandler):
                     p_wall += int((time.monotonic() - tt) * 1000)
                     p_sum += sum(ms for _, _, ms in tool_items[-len(calls):])
                 self.db_sync()
-                if chat_id is not None and i % 5 == 4:  # progress milestone every 5 steps
+                if chat_id is not None and i % TG_MILESTONE_EVERY == TG_MILESTONE_EVERY - 1:  # progress milestone
                     tg_milestone += 1
                     self.tg.send(chat_id, f"⏳ milestone {tg_milestone}: step {i + 1}/{MAX_STEPS}")
             self.add("info", f"max steps ({MAX_STEPS}) reached")
@@ -891,7 +897,7 @@ def startup_info(app):
         if app.peer.bind_error:
             app.add("error", f"Peer-API bind failed ({app.peer.bind_error}) - fallback to {app.peer.host}:{app.peer.port}")
         # neutral at startup; peer_status_loop turns it green while a peer is online
-        peer_blk = app.add("info", f"Peer-API: {app.peer.host}:{app.peer.port} (v{VERSION}, id {app.peer.id}, {PEER_DIR / ('necro-' + app.peer.id + '.json')})", color=DARK)
+        peer_blk = app.add("info", f"Peer-API: {app.peer.host}:{app.peer.port} (id {app.peer.id}, {PEER_DIR / ('necro-' + app.peer.id + '.json')})", color=DARK)
         threading.Thread(target=peer_status_loop, args=(app, peer_blk), daemon=True).start()
     if app.tg is not None:
         app.add("info", "Telegram: active (long polling, api.telegram.org)", color=TELEGRAM)  # necro_telegram
