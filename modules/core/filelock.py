@@ -1,10 +1,11 @@
 """Process-wide file lock (fcntl.flock) - stdlib only, Linux.
 
-N214: threading.Lock (io.tools._write_lock) only serializes WITHIN one process.
-Several NECRO instances on the same workspace (peer mechanism, manual 2nd
-instance) race on the same files: both read the old content, both write, the
-second os.replace silently wins -> lost update. flock on a per-file LOCK FILE
-serializes across processes.
+N214: Several NECRO instances on the same workspace (peer mechanism, manual
+2nd instance) race on the same files: both read the old content, both write,
+the second os.replace silently wins -> lost update. flock on a per-file LOCK
+FILE serializes across processes AND within one process (each call opens its
+own FD, and flock is per-FD) - so it is the single lock layer; the former
+threading.Lock (io.tools._write_lock, N204) was redundant and removed.
 
 Why a lock file and not the data file itself: os.replace swaps the data file's
 INODE, so a flock on the data file would sit on the now-unmounted inode after
