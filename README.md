@@ -81,10 +81,10 @@ necro.cfg
 
 ```bash
 # Session 1
-NECRO_BASE_URL=http://192.168.1.131:8080/v1 NECRO_MODEL=Qwen3.8-27B NECRO_REMOTE=1 ./necro.py
+NECRO_BASE_URL=http://127.0.0.1:8080/v1 NECRO_MODEL=Qwen3.8-27B NECRO_REMOTE=1 ./necro.py
 
 # Session 2
-NECRO_BASE_URL=http://192.168.1.149:8080/v1 NECRO_MODEL=Ornith1.5-35B NECRO_REMOTE=1 ./necro.py
+NECRO_BASE_URL=http://127.0.0.1:8080/v1 NECRO_MODEL=Ornith1.5-35B NECRO_REMOTE=1 ./necro.py
 ```
 
 Environment variables always take precedence over `necro.cfg`.
@@ -96,15 +96,15 @@ directory. Example:
 
 ```json
 {
-  "baseurl": "http://192.168.1.149:8080/v1",
+  "baseurl": "http://127.0.0.1:8080/v1",
   "model": "Ornith1.5-35B",
   "swarm": [
     {
-      "url": "http://192.168.1.253:18080/v1",
+      "url": "http://127.0.0.1:8080/v1",
       "model": "Qwen_Qwen3.5-2B-Q4_K_M.gguf"
     },
     {
-      "url": "http://192.168.1.136:8080/v1",
+      "url": "http://127.0.0.1:8080/v1",
       "model": "gemma-4-E2B-it"
     }
   ],

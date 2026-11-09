@@ -13,7 +13,7 @@ Single Source of Truth for all configuration sources: CLI flag, env vars,
 
 | Variable | cfg key | Default | Meaning |
 |---|---|---|---|
-| `NECRO_BASE_URL` | `baseurl` | `http://192.168.1.131:8080/v1` | OpenAI-compatible inference server URL |
+| `NECRO_BASE_URL` | `baseurl` | `http://127.0.0.1:8080/v1` | OpenAI-compatible inference server URL |
 | `NECRO_MODEL` | `model` | `Qwen3.8-27B` | Main model (ID as delivered by `/models`) |
 | `NECRO_MAX_STEPS` | `max_steps` | `25` | Max agent steps per turn |
 | `NECRO_TURN_TIMEOUT` | `turn_timeout` | `3600` | Wall-clock timeout per turn in s (safety break; 0 = off) |
