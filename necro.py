@@ -3,7 +3,7 @@
 import codecs, hashlib, json, os, select, shutil, signal, socket, subprocess
 import bisect, sys, termios, threading, time, tty
 from pathlib import Path
-VERSION = "0.1.013"  # format: MAJOR.MINOR.PATCH (PATCH 3-stellig, 0-gepaddet)
+VERSION = "0.1.014"  # format: MAJOR.MINOR.PATCH (PATCH 3-stellig, 0-gepaddet)
 def load_cfg():
     """necro.cfg (JSON) from cwd, then from the script dir; env vars take precedence."""
     for d in (Path.cwd(), Path(__file__).resolve().parent):
@@ -388,11 +388,11 @@ class App(KeyHandler):
             for ln in t.split("\n"):
                 L += [emit([(c, "")], EMBLEM) for c in chunks(ln, w)]
         elif k == "think":
+            # the head line stays visible in both states (expanded = body below it)
+            L = [emit([(TOOL_EMOJI["thinking"] + " thinking..." + ("" if self.think else " (Ctrl-t to show)"), "i")], DARK)]  # default via SSOT (palette.EMOJI); cfg 'tool_emoji' overrides
             if self.think:
                 for ln in t.strip("\n").split("\n"):
                     L += [emit(l, DARK, "┊ ") for l in wrap_segs([(ln, "i")], w - 2)]
-            else:
-                L = [emit([(TOOL_EMOJI["thinking"] + " thinking... (Ctrl-t to show)", "i")], DARK)]  # default via SSOT (palette.EMOJI); cfg 'tool_emoji' overrides
         elif k == "tool":
             head, *body = t.rstrip().split("\n")
             sym = TOOL_EMOJI.get((head.split() or ["?"])[0], SYM_TOOL)  # cfg 'tool_emoji' overrides
@@ -403,6 +403,9 @@ class App(KeyHandler):
             head_segs = [("recall…", "i")] if is_recall else [(head, "b")]
             # swarm/peer tools are highlighted in necro green (EMBLEM) instead of dark
             head_color = EMBLEM if (head.split() or ["?"])[0] in ("consult", "peer", "delegate") else DARK
+            # a hidden body keeps the head visible with a toggle hint (like the think line)
+            if body and not (self.show_edits if is_edit else self.show_tools):
+                head_segs.append((" (Ctrl-x to show)" if is_edit else " (Ctrl-o to show)", "i"))
             for j, l in enumerate(wrap_segs(head_segs, w - 2)):
                 L.append(emit(l, head_color, (sym + " ") if j == 0 else " " * sw(sym)))
             if (self.show_edits if is_edit else self.show_tools) and body:
@@ -795,6 +798,17 @@ class App(KeyHandler):
                     self.dirty = True  # step counter in the header must refresh
                 if self.stop.is_set():
                     raise RuntimeError("aborted")
+                if self._queued:  # N216: queued prompt runs at the next step boundary
+                    # (the agent is about to decide its next action) instead of
+                    # waiting for the whole turn - the user's input gets attention
+                    # earlier. The new turn starts before this one's finally block
+                    # runs; the old turn exits the loop on the next stop check.
+                    self._queued = False
+                    t = self._queued_text
+                    self._queued_text = ""
+                    self.stop.clear()  # a user abort of THIS turn must not kill the new one
+                    self.busy = False
+                    threading.Thread(target=self.submit, args=(t,), daemon=True).start()
                 if TURN_TIMEOUT and time.monotonic() - t0 > TURN_TIMEOUT:  # wall-clock safety break
                     raise TimeoutError(f"turn timeout after {TURN_TIMEOUT} s (NECRO_TURN_TIMEOUT)")
                 if REMOTE:  # the peer tool only exists in remote mode - don't glob

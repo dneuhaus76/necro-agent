@@ -13,6 +13,7 @@ the replace - the second instance would never see it. The lock file stays put
 (same underlying volume/inode), and releases automatically when the FD closes
 (also on crash) - no stale-lock problem like PID files.
 """
+import errno
 import fcntl
 import os
 import time
@@ -36,7 +37,12 @@ def file_lock(path, timeout=10.0):
             try:
                 fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 break
-            except OSError:
+            except OSError as e:
+                # only EAGAIN (lock held) retries; other errors (EMFILE, EACCES,
+                # ENOLCK) are real failures - a retry loop would mask them as
+                # a false "file busy" timeout (peer review, Session 70)
+                if e.errno not in (errno.EAGAIN, errno.EWOULDBLOCK):
+                    raise
                 if time.monotonic() - t0 >= timeout:
                     raise TimeoutError(f"file busy: {path} (lock held > {timeout:.0f}s)")
                 time.sleep(POLL)
