@@ -331,16 +331,26 @@ class Agent:
     def _tool_grep(self, a, blk):
         return tools.run_grep(a["pattern"], a.get("path") or ".")
 
+    def _swarm_offline_err(self, ag):
+        """pre-flight: the background check marked this agent offline - fail fast
+        instead of burning a request on a dead host (consult has no fallback)."""
+        return (f"error: swarm agent '{ag['model']}' is offline (background check, "
+                f"status may be up to 30 s stale) - retry later")
+
     def _tool_delegate(self, a, blk):
         ag, err = swarm_find(a["model"], self.swarm, self.base, self.app.model)
         if err:
             return err
+        if self.swarm_up.get((ag["url"], ag["model"])) is False:
+            return self._swarm_offline_err(ag)
         return self.delegate(ag, a["task"], blk)
 
     def _tool_consult(self, a, blk):
         ag, err = swarm_find(a["model"], self.swarm, self.base, self.app.model)
         if err:
             return err
+        if self.swarm_up.get((ag["url"], ag["model"])) is False:
+            return self._swarm_offline_err(ag)
         return self.consult(ag, a["question"], blk)
 
     def _tool_peer(self, a, blk):
