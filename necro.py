@@ -3,7 +3,7 @@
 import codecs, hashlib, json, os, select, shutil, signal, socket, subprocess
 import bisect, sys, termios, threading, time, tty
 from pathlib import Path
-VERSION = "0.1.014"  # format: MAJOR.MINOR.PATCH (PATCH 3-stellig, 0-gepaddet)
+VERSION = "0.1.015"  # format: MAJOR.MINOR.PATCH (PATCH 3-stellig, 0-gepaddet)
 def load_cfg():
     """necro.cfg (JSON) from cwd, then from the script dir; env vars take precedence."""
     for d in (Path.cwd(), Path(__file__).resolve().parent):
@@ -770,6 +770,8 @@ class App(KeyHandler):
         # structured turn trace (traces table in necro.db) - one row per turn
         # + measurable tool-call metrics (quality: fails, tokens: chars, speed: ms)
         t0, tools, err = time.monotonic(), [], None
+        t_turns = self.turns  # turn counter at entry - the finally must not clobber a newer turn's state
+        t_steps = None  # step count at exit (set at the N216 break - the new turn may have reset self.step)
         tool_fails, tool_chars, tools_ms = 0, 0, 0
         tool_items = []  # (name, result, ms) per call - per-tool breakdown in the trace
         self.agent.reset_counters()  # per-turn delegation counters
@@ -799,16 +801,27 @@ class App(KeyHandler):
                 if self.stop.is_set():
                     raise RuntimeError("aborted")
                 if self._queued:  # N216: queued prompt runs at the next step boundary
-                    # (the agent is about to decide its next action) instead of
-                    # waiting for the whole turn - the user's input gets attention
-                    # earlier. The new turn starts before this one's finally block
-                    # runs; the old turn exits the loop on the next stop check.
+                    # (before the agent decides its next action) instead of waiting
+                    # for the whole turn - the user's input gets attention earlier.
+                    # The old turn only runs its finally after this (no more stop
+                    # checks, no second submit); the new turn starts in a thread.
                     self._queued = False
                     t = self._queued_text
                     self._queued_text = ""
                     self.stop.clear()  # a user abort of THIS turn must not kill the new one
-                    self.busy = False
+                    t_steps = self.step  # trace this turn's step count (the new turn resets self.step)
+                    self.busy = False  # submit() must start a new turn, not re-queue
+                    if self._queued_block is not None:  # the prompt runs NOW, not "after the turn"
+                        self._queued_block.text = "(Started early at the step boundary)\n" + t
+                        self._queued_block = None
                     threading.Thread(target=self.submit, args=(t,), daemon=True).start()
+                    # wait until the new turn has actually started (turns incremented)
+                    # so the finally guard below can tell the two turns apart; a queued
+                    # command (/help, /clear, ...) starts no turn -> the wait times out
+                    deadline = time.monotonic() + 5
+                    while self.turns <= t_turns + 1 and time.monotonic() < deadline:
+                        time.sleep(0.01)
+                    break  # the old turn is done - its finally must not clobber the new turn
                 if TURN_TIMEOUT and time.monotonic() - t0 > TURN_TIMEOUT:  # wall-clock safety break
                     raise TimeoutError(f"turn timeout after {TURN_TIMEOUT} s (NECRO_TURN_TIMEOUT)")
                 if REMOTE:  # the peer tool only exists in remote mode - don't glob
@@ -863,7 +876,7 @@ class App(KeyHandler):
             try:  # the trace must not break the turn (e.g. disk full)
                 self.sessions.trace(ts=time.strftime("%Y-%m-%dT%H:%M:%S"), model=self.model,
                                     session=os.environ.get("NECRO_SESSION", "run"),
-                                    steps=self.step, tools=tools, error=err,
+                                    steps=t_steps if t_steps is not None else self.step, tools=tools, error=err,
                                     tool_fails=tool_fails, tool_chars=tool_chars, tools_ms=tools_ms,
                                     tool_detail=tool_detail(tool_items),  # per-tool breakdown
                                     delegates=delegate_stats(tool_items, self.agent._deleg_fallbacks,
@@ -877,8 +890,11 @@ class App(KeyHandler):
             stop_ticker.set()
             if done is not None:
                 done.set()
-            self.busy, self.dirty, self.tab_hint, self.menu = False, True, "", None  # queued prompt: hint goes away
-            self.step = 0  # step counter reset (state leak: it would survive an aborted turn)
+            # N216: a queued prompt may have started a NEW turn before this finally
+            # runs - its busy/step state must not be clobbered by this one
+            if self.turns == t_turns + 1:  # no newer turn started while this one was winding down
+                self.busy, self.step = False, 0  # step reset (state leak: it would survive an aborted turn)
+            self.dirty, self.tab_hint, self.menu = True, "", None  # queued prompt: hint goes away
             if self._queued:  # queued prompt: runs right after this turn
                 self._queued = False
                 t = self._queued_text
