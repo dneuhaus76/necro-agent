@@ -7,6 +7,7 @@
 _docs/*.lock
 !modules/
 !emblem
+!NECROMANCER.md
 !.gitignore
 **/__pycache__/
 *.pyc

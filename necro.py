@@ -3,7 +3,7 @@
 import codecs, hashlib, json, os, select, shutil, signal, socket, subprocess
 import bisect, sys, termios, threading, time, tty
 from pathlib import Path
-VERSION = "0.1.022"  # format: MAJOR.MINOR.PATCH (PATCH 3-stellig, 0-gepaddet)
+VERSION = "0.1.023"  # format: MAJOR.MINOR.PATCH (PATCH 3-stellig, 0-gepaddet)
 def load_cfg():
     """necro.cfg (JSON) from cwd, then from the script dir; env vars take precedence."""
     for d in (Path.cwd(), Path(__file__).resolve().parent):
@@ -197,6 +197,10 @@ def _load_md(filename):
 # AGENTS.md is intentionally NOT loaded (SYSTEM = base + NECRO.md only).
 NECRO_MD_PATH, NECRO_MD = _load_md("NECRO.md")
 AGENTS_MD_PATH, AGENTS_MD = _load_md("AGENTS.md")
+# Peering & Beratung rules (peer-first, peer vs. consult, "gutes Modell", "wann NICHT") -
+# loaded on top of the project instructions so the agent knows the peering conventions
+# without hunting for the file. Small (1.2 KB); independent of NECRO.md/AGENTS.md precedence.
+NECROMANCER_MD_PATH, NECROMANCER_MD = _load_md("NECROMANCER.md")
 # pi-style behavioural rules steer the model into proven tool usage (search with
 # grep not cat; small unique edit anchors; offset/limit for large reads) - reduces
 # tool-fails without bloating the context (kept lean).
@@ -212,6 +216,8 @@ if NECRO_MD:
     SYSTEM += f"\n\nProject instructions ({NECRO_MD_PATH}):\n{NECRO_MD}"
 elif AGENTS_MD:
     SYSTEM += f"\n\nProject instructions ({AGENTS_MD_PATH}):\n{AGENTS_MD}"
+if NECROMANCER_MD:
+    SYSTEM += f"\n\nPeering & Beratung ({NECROMANCER_MD_PATH}):\n{NECROMANCER_MD}"
 from modules.io.tools import BASH_TIMEOUT  # SSOT: the bash timeout in the tool description
 def tool(name, desc, opt=(), types=None, **props):
     types = types or {}
@@ -954,6 +960,8 @@ def startup_info(app):
         app.add("info", f"NECRO.md loaded: {NECRO_MD_PATH} ({len(NECRO_MD)} chars)")
     elif AGENTS_MD_PATH:
         app.add("info", f"AGENTS.md loaded: {AGENTS_MD_PATH} ({len(AGENTS_MD)} chars)")
+    if NECROMANCER_MD_PATH:
+        app.add("info", f"NECROMANCER.md loaded: {NECROMANCER_MD_PATH} ({len(NECROMANCER_MD)} chars)")
     if CFG_PATH:
         app.add("info", f"necro.cfg loaded: {CFG_PATH}")
     if SWARM:
