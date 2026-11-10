@@ -39,6 +39,8 @@ def _http_alive(ip, port, token, timeout=2):
             return r.status == 200
     except Exception:
         return False
+_PEER_FAILURE_SINCE = {}  # {path_str: timestamp} - first-seen failure for grace period
+PEER_GRACE_PERIOD = 30  # seconds of consecutive failures before hard-unlinking a cross-container peer
 def peer_instances():
     """Running sibling NECRO instances from /tmp/necro-*.json (stale files of dead
     pids are skipped). Each entry: {id, port, token, pid, cwd}."""
@@ -54,15 +56,26 @@ def peer_instances():
             continue
         peer_ip = d.get("ip", "127.0.0.1")
         if peer_ip not in ("127.0.0.1", my_ip):
-            # cross-container peer - PID namespace differs, use HTTP health check
+            # cross-container peer - PID namespace differs, use HTTP health check.
+            # A single failure is transient (network blip, slow peer) - soft-exclude
+            # from the return list. Hard-unlink only after PEER_GRACE_PERIOD of
+            # consecutive failures (the peer is truly gone).
             if not _http_alive(peer_ip, d["port"], d.get("token", "")):
-                try:
-                    f.unlink()  # stale: peer unreachable
-                except OSError:
-                    pass
+                key = str(f)
+                now = time.time()
+                since = _PEER_FAILURE_SINCE.get(key, now)
+                _PEER_FAILURE_SINCE[key] = since
+                if now - since > PEER_GRACE_PERIOD:
+                    try:
+                        f.unlink()
+                    except OSError:
+                        pass
+                    _PEER_FAILURE_SINCE.pop(key, None)
                 continue
+            else:
+                _PEER_FAILURE_SINCE.pop(str(f), None)  # alive again, reset timer
         else:
-            # local peer: PID liveness check
+            # local peer: PID liveness check (same PID namespace - confirmed death)
             try:
                 os.kill(d["pid"], 0)
             except ProcessLookupError:
