@@ -30,7 +30,7 @@ Structure: `modules/core/` (pure logic), `modules/ui/` (rendering/sub-agent), `m
 
 | Module | Purpose | Public API | Dependencies |
 |--------|---------|------------|--------------|
-| io.api | Peer discovery (HTTP, sibling instances) | `local_ip, peer_instances, peer_prompt, PeerAPI, OWN_ID` | http.server, pathlib |
+| io.api | Peer discovery (HTTP, sibling instances), multi-hop chain state (hops/budget in queue + worker) | `local_ip, peer_instances, peer_health, peer_busy, peer_prompt, PeerAPI, OWN_ID` | http.server, pathlib |
 | io.swarm | Swarm delegation (agent list, loop check, URL resolve) | `from_env, parse, resolve, agents_str, find, check_once, check_loop` | collections, urllib.parse, core.inference (token_for, lazy) |
 | io.tg | Telegram bot integration (polling, queues) | `TelegramBot` | none |
 | io.tools | Shell tools (bash, grep, read_file, write_file, edit_file) | `run_bash, run_grep, read_file, write_file, edit_file` | modules.ui.render |

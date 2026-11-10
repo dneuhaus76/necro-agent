@@ -18,6 +18,8 @@ KNOWN = {
     "peer_host": str,
     "peer_port": int,   # int or numeric string
     "peer_turn_timeout": int,  # max wall time of a peer turn in seconds
+    "peer_max_hops": int,  # N225: max peer hops in one chain (1 = no multi-hop)
+    "peer_turn_subagents": bool,  # N225: delegate/consult inside peer turns
     "step_timeout": int,  # per-step socket timeout in seconds
     "turn_timeout": int,  # wall-clock timeout per turn in seconds
     "max_turns": int,     # max turns per session, self-loop guard

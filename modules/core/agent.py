@@ -354,18 +354,32 @@ class Agent:
         return self.consult(ag, a["question"], blk)
 
     def _tool_peer(self, a, blk):
-        from modules.io.api import peer_instances, peer_prompt, peer_health, OWN_ID
-        ps = [x for x in peer_instances() if x["id"] != OWN_ID]  # not myself
+        from modules.io.api import peer_instances, peer_prompt, peer_health, peer_busy, OWN_ID
+        app = self.app
+        # N225 multi-hop: in a peer turn the sender (app._peer_from) is excluded -
+        # no bounce back to the caller, only forward peers (chain, not ping-pong)
+        frm = getattr(app, "_peer_from", None)
+        ps = [x for x in peer_instances() if x["id"] != OWN_ID and x["id"] != frm]
         if not ps:
             return "error: no sibling NECRO instance found"
-        p = next((x for x in ps if x["id"] == a.get("instance")), None) or ps[0]
+        p = next((x for x in ps if x["id"] == a.get("instance")), None)
+        if p is None:  # no explicit target: idle peers first (cached status, N225)
+            idle = [x for x in ps if peer_busy(x) is False]
+            p = idle[0] if idle else ps[0]
+        hops = getattr(app, "_peer_hops", 0) + 1  # 1 = direct call from a local turn
         if blk is not None:  # live progress: show the contacted peer id (primary terminal)
-            self.app.set_head(blk, f"peer  [{p['id']}] contacting...")
+            self.app.set_head(blk, f"peer  [{p['id']}] contacting... (hop {hops})")
+        app.add("info", f"peer hop {hops}: {OWN_ID or '?'} -> {p['id']}")  # chain trace (N225)
         _, err = peer_health(p)  # reachability check before sending a big task
         if err:
             return f"error: peer {p['id']} not reachable ({err})"
         # no busy check - the peer queues the turn (waits for the running one)
-        return peer_prompt(p, a["task"])  # HTTP call lives in modules/io/api.py
+        # N225: remaining chain wall-clock (set by the peer-turn worker that runs
+        # this turn) - None on a direct call from a local turn (the receiver's own
+        # peer_turn_timeout bounds it)
+        t0, budget_total = getattr(app, "_chain_t0", None), getattr(app, "_chain_budget", None)
+        budget = max(1, int(budget_total - (time.monotonic() - t0))) if t0 is not None else None
+        return peer_prompt(p, a["task"], hops=hops, budget_left=budget)
 
     def _tool_read(self, a, blk):
         return tools.read_file(a["path"], a.get("offset"), a.get("limit"))

@@ -3,7 +3,7 @@
 import codecs, hashlib, json, os, select, shutil, signal, socket, subprocess
 import bisect, sys, termios, threading, time, tty
 from pathlib import Path
-VERSION = "0.1.020"  # format: MAJOR.MINOR.PATCH (PATCH 3-stellig, 0-gepaddet)
+VERSION = "0.1.021"  # format: MAJOR.MINOR.PATCH (PATCH 3-stellig, 0-gepaddet)
 def load_cfg():
     """necro.cfg (JSON) from cwd, then from the script dir; env vars take precedence."""
     for d in (Path.cwd(), Path(__file__).resolve().parent):
@@ -52,6 +52,9 @@ PEER_PORT = _int("NECRO_PEER_PORT", "peer_port", 0)  # 0 = ephemeral
 # max wall time of a peer turn (watchdog + HTTP waits) - a busy peer with long
 # tool calls must not be aborted at the hard-coded 600 s
 PEER_TURN_TIMEOUT = _int("NECRO_PEER_TURN_TIMEOUT", "peer_turn_timeout", 600)
+# N225 multi-hop: max peer hops in one chain (hops=1 = direct call from a local
+# turn; hops=2 = a peer calling another peer). 1 = old behaviour (no multi-hop).
+PEER_MAX_HOPS = _int("NECRO_PEER_MAX_HOPS", "peer_max_hops", 2)
 # per-step socket timeout - a hung stream (server alive, no data) used to block
 # the turn up to the hard-coded 900 s; now configurable (cfg 'step_timeout' / env)
 STEP_TIMEOUT = _int("NECRO_STEP_TIMEOUT", "step_timeout", 300)
@@ -69,6 +72,9 @@ REMOTE = _flag("NECRO_REMOTE", "remote", False)
 # REMOTE stays the master switch (cfg swarm + peer), PEERING is the narrow one.
 # The cfg swarm list is NOT activated by PEERING (only by REMOTE / NECRO_SWARM).
 PEERING = _flag("NECRO_PEERING", "peering", False)
+# N225: swarm sub-agents (delegate/consult) inside peer turns - off in the old
+# SUB_TOOLS, now a toggle (default on: a peer should be able to use the swarm).
+PEER_TURN_SUBAGENTS = _flag("NECRO_PEER_TURN_SUBAGENTS", "peer_turn_subagents", True)
 REMOTE_ORIG = REMOTE  # swarm resolution uses the original value (PEERING adds no swarm)
 REMOTE = REMOTE or PEERING
 # chat whitelist (env NECRO_TELEGRAM_CHATS or cfg 'telegram_chats', comma-separated
@@ -242,6 +248,18 @@ if SWARM:
                       "Prefer the most capable agent for complex questions. Agents (duplicate names need 'name@host'): " + _agents,
                       model="Target swarm model name", question="Question or topic for the consultation"))
 SUB_TOOLS = [t for t in TOOLS if t["function"]["name"] not in ("delegate", "consult", "peer")]  # no recursion / ping-pong
+def peer_turn_tools(hops):
+    """N225 multi-hop: toolset of a PEER turn (hops = hop number of this turn,
+    1 = direct call from a local turn). peer: only while hops < PEER_MAX_HOPS
+    (the chain budget in peer_prompt caps the receiver's watchdog); delegate/
+    consult: only when PEER_TURN_SUBAGENTS is on. Local turns are unchanged."""
+    names = {t["function"]["name"] for t in TOOLS}
+    keep = set(names) - {"delegate", "consult", "peer"}
+    if hops < PEER_MAX_HOPS:
+        keep.add("peer")
+    if PEER_TURN_SUBAGENTS:
+        keep |= {"delegate", "consult"} & names
+    return [t for t in TOOLS if t["function"]["name"] in keep]
 PEER_TOOL = tool("peer", "Delegate a full agent turn to a sibling NECRO instance on this machine "
                   "(own context, own model - it runs the task in its own UI and returns the final reply). "
                   "Use for parallel work or when the sibling has a different model. "
@@ -252,15 +270,21 @@ PEER_TOOL = tool("peer", "Delegate a full agent turn to a sibling NECRO instance
 if REMOTE:  # peer-API / sibling instances are a remote feature - off by default
     TOOLS.append(PEER_TOOL)
 def peer_refresh():
-    """Refresh the peer tool description with the current sibling instances (discovery files)."""
+    """Refresh the peer tool description with the current sibling instances (discovery files).
+    N225: each instance shows its busy status (cached, 5 s TTL) - idle peers are
+    preferred for routing (see Agent._tool_peer)."""
     ps = []
     try:
-        from modules.io.api import peer_instances, OWN_ID
+        from modules.io.api import peer_instances, peer_busy, OWN_ID
         ps = [x for x in peer_instances() if x["id"] != OWN_ID]  # not myself (PID is not unique across containers)
     except Exception as e:
         print(f"necro: peer discovery failed: {type(e).__name__}: {e}", file=sys.stderr)
+    def _line(p):
+        b = peer_busy(p)  # True/False/None (unknown)
+        state = "busy" if b else "idle" if b is False else "status unknown"
+        return f"{p['id']} (pid {p['pid']}, {p['cwd']}, {state})"
     PEER_TOOL["function"]["description"] = PEER_TOOL["function"]["description"].rsplit("Instances: ", 1)[0] + \
-        ("Instances: " + "; ".join(f"{p['id']} (pid {p['pid']}, {p['cwd']})" for p in ps) if ps
+        ("Instances: " + "; ".join(_line(p) for p in ps) if ps
          else "Instances: (none - no sibling NECRO running)")
 def peer_status_loop(app, blk):
     """Delayed peer status for the Peer-API line (like the model probe in
@@ -828,8 +852,12 @@ class App(KeyHandler):
                 if REMOTE:  # the peer tool only exists in remote mode - don't glob
                     peer_refresh()  # /tmp + liveness-check siblings for a tool that is not registered
                 self.agent.compact()
-                # peer turn uses SUB_TOOLS (no peer tool) to avoid recursion/409
-                text, calls = self.agent.stream(tools=SUB_TOOLS if getattr(self, '_peer_turn', False) else None)
+                # peer turn: dynamic toolset (N225 multi-hop) - peer tool only while
+                # hops < PEER_MAX_HOPS, delegate/consult only when PEER_TURN_SUBAGENTS
+                if getattr(self, '_peer_turn', False):
+                    text, calls = self.agent.stream(tools=peer_turn_tools(getattr(self, '_peer_hops', 1)))
+                else:
+                    text, calls = self.agent.stream()
                 m = {"role": "assistant", "content": text or None}
                 if calls:
                     m["tool_calls"] = [{"id": c["id"], "type": "function", "function": {

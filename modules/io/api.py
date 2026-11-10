@@ -102,11 +102,28 @@ def peer_health(inst, timeout=2):
             return bool(json.loads(r.read()).get("busy")), None
     except Exception as e:
         return False, f"{type(e).__name__}: {e}"
-def peer_prompt(inst, task, timeout=None):
+_PEER_BUSY = {}  # {id: (busy, ts)} - cached busy status for listing/routing
+PEER_BUSY_TTL = 5  # seconds - the status is a hint, not a contract
+def peer_busy(inst, timeout=1):
+    """Cached busy status of a peer (TTL PEER_BUSY_TTL) for the tool description
+    and idle-first routing. None when unknown (never checked / check failed)."""
+    now = time.time()
+    c = _PEER_BUSY.get(inst["id"])
+    if c is not None and now - c[1] < PEER_BUSY_TTL:
+        return c[0]
+    busy, err = peer_health(inst, timeout=timeout)
+    if err is None:
+        _PEER_BUSY[inst["id"]] = (busy, now)
+        return busy
+    return c[0] if c is not None else None  # stale beats unknown
+def peer_prompt(inst, task, timeout=None, hops=1, budget_left=None):
     """one-shot peer prompt call (HTTP POST /api/prompt). Returns the result
     string or an error string - the caller (run_tool) just forwards it.
-    timeout: wall time of the peer turn + queue wait (default: the peer's own
-    configured peer_turn_timeout, read from its discovery file)."""
+    hops: hop number of the receiving turn in the chain (1 = direct call from a
+    local turn); budget_left: remaining wall-clock seconds of the whole chain
+    (the receiver's watchdog is capped by it). timeout: wall time of the peer
+    turn + queue wait (default: the peer's own configured peer_turn_timeout,
+    read from its discovery file, capped by budget_left)."""
     import urllib.request
     host = inst.get("ip") or "127.0.0.1"  # cross-container peers use their real IP
     if timeout is None:
@@ -117,8 +134,13 @@ def peer_prompt(inst, task, timeout=None):
             timeout = int(inst.get("peer_turn_timeout", PEER_TURN_TIMEOUT)) + 30
         except (ValueError, TypeError):
             timeout = PEER_TURN_TIMEOUT + 30  # malformed value in the discovery file
+        if budget_left is not None:
+            timeout = min(timeout, budget_left + 30)  # the chain budget wins
+    body = {"task": task, "from": OWN_ID, "hops": hops}
+    if budget_left is not None:
+        body["budget_left"] = budget_left
     req = urllib.request.Request(f"http://{host}:{inst['port']}/api/prompt",
-                                 json.dumps({"task": task, "from": OWN_ID}).encode(),
+                                 json.dumps(body).encode(),
                                  {"Content-Type": "application/json", "X-Necro-Token": inst["token"]})
     try:
         with urllib.request.urlopen(req, timeout=timeout) as r:
@@ -163,7 +185,7 @@ class PeerAPI:
     def _peer_worker(self):
         """Drain the incoming peer-turn queue - one turn at a time, in order."""
         while True:
-            msg, frm, ev = self.app._peer_queue.get()
+            msg, frm, ev, hops, budget_left = self.app._peer_queue.get()
             task = msg["content"]
             # a LOCAL turn may have started after the previous peer turn ended -
             # wait for it before starting this one, otherwise two turns would
@@ -175,17 +197,35 @@ class PeerAPI:
             self.app.add("user", f"{self.app.peer_tag} [{frm}] {task}")
             self.app.db_sync()
             self.app.stop.clear()
-            self.app._peer_turn = True  # peer turn - use SUB_TOOLS (no peer tool, avoid recursion)
+            # peer turn - toolset is built by App.turn from hops (peer tool only
+            # while hops < limit) and the subagent toggle (N225 multi-hop)
+            self.app._peer_turn = True
+            self.app._peer_hops = hops  # hop number of THIS turn in the chain (1 = direct)
+            self.app._peer_from = frm  # sender id - bounce filter (no call back to the caller)
             self.app.busy = True  # visible to health + queues local turns; turn()'s finally releases it
             # a hung turn must not hold busy forever - the watchdog aborts it
             # (stop is checked in the stream loop and between steps), which releases busy
-            watchdog = threading.Timer(self.turn_timeout, self.app.stop.set)
+            # N225: a chain budget caps the watchdog - the whole chain shares one
+            # wall-clock budget, not one full peer_turn_timeout per hop. The budget
+            # and its start time are stored on the app so a peer call made DURING
+            # this turn can pass the remaining time to the next hop.
+            tmo = self.turn_timeout
+            if budget_left is not None:
+                try:
+                    tmo = min(tmo, max(1, int(budget_left)))
+                except (ValueError, TypeError):
+                    pass  # malformed budget in the body - fall back to the own timeout
+            self.app._chain_t0 = time.monotonic()
+            self.app._chain_budget = tmo
+            watchdog = threading.Timer(tmo, self.app.stop.set)
             watchdog.start()
             try:
                 self.app.turn(done=ev)
             finally:
                 watchdog.cancel()
                 self.app._peer_turn = False  # reset for the next local/peer turn
+                self.app._peer_hops = 0
+                self.app._peer_from = None
     def close(self):
         try:
             self.path.unlink()
@@ -219,6 +259,8 @@ def _make_handler(api):
                 d = json.loads(self.rfile.read(n))
                 task = d.get("task", "")
                 frm = d.get("from") or "?"  # sender's id (own id would be a lie)
+                hops = d.get("hops", 1)  # hop number of the receiving turn (N225 multi-hop)
+                budget_left = d.get("budget_left")  # remaining chain wall-clock (N225)
             except ValueError:
                 return self._ok(400, {"error": "invalid JSON"})
             app = api.app
@@ -239,7 +281,7 @@ def _make_handler(api):
             # The message dict is passed by reference: a queued turn's user message
             # must already be in the context when ITS turn runs (not the next one's).
             ev = threading.Event()
-            app._peer_queue.put((msg, frm, ev))
+            app._peer_queue.put((msg, frm, ev, hops, budget_left))
             ev.wait(timeout=api.turn_timeout)
             # only messages of THIS turn - a turn that ended without a new assistant
             # reply (error/abort/timeout) must return '(no output)', not a stale reply
