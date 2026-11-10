@@ -3,7 +3,7 @@
 import codecs, hashlib, json, os, select, shutil, signal, socket, subprocess
 import bisect, sys, termios, threading, time, tty
 from pathlib import Path
-VERSION = "0.1.021"  # format: MAJOR.MINOR.PATCH (PATCH 3-stellig, 0-gepaddet)
+VERSION = "0.1.022"  # format: MAJOR.MINOR.PATCH (PATCH 3-stellig, 0-gepaddet)
 def load_cfg():
     """necro.cfg (JSON) from cwd, then from the script dir; env vars take precedence."""
     for d in (Path.cwd(), Path(__file__).resolve().parent):
@@ -54,7 +54,8 @@ PEER_PORT = _int("NECRO_PEER_PORT", "peer_port", 0)  # 0 = ephemeral
 PEER_TURN_TIMEOUT = _int("NECRO_PEER_TURN_TIMEOUT", "peer_turn_timeout", 600)
 # N225 multi-hop: max peer hops in one chain (hops=1 = direct call from a local
 # turn; hops=2 = a peer calling another peer). 1 = old behaviour (no multi-hop).
-PEER_MAX_HOPS = _int("NECRO_PEER_MAX_HOPS", "peer_max_hops", 2)
+# default 1 (safety first) - set 2+ for parent-child chains (N226 claims apply).
+PEER_MAX_HOPS = _int("NECRO_PEER_MAX_HOPS", "peer_max_hops", 1)
 # per-step socket timeout - a hung stream (server alive, no data) used to block
 # the turn up to the hard-coded 900 s; now configurable (cfg 'step_timeout' / env)
 STEP_TIMEOUT = _int("NECRO_STEP_TIMEOUT", "step_timeout", 300)
@@ -272,11 +273,14 @@ if REMOTE:  # peer-API / sibling instances are a remote feature - off by default
 def peer_refresh():
     """Refresh the peer tool description with the current sibling instances (discovery files).
     N225: each instance shows its busy status (cached, 5 s TTL) - idle peers are
-    preferred for routing (see Agent._tool_peer)."""
+    preferred for routing (see Agent._tool_peer). N226: grandchildren (claimed
+    by my children) stay out of the list - parent-child routing only."""
     ps = []
     try:
-        from modules.io.api import peer_instances, peer_busy, OWN_ID
-        ps = [x for x in peer_instances() if x["id"] != OWN_ID]  # not myself (PID is not unique across containers)
+        from modules.io.api import peer_instances, peer_busy, OWN_ID, peer_excluded_ids
+        excl = peer_excluded_ids()
+        ps = [x for x in peer_instances()  # not myself (PID is not unique across containers)
+              if x["id"] != OWN_ID and x["id"] not in excl]
     except Exception as e:
         print(f"necro: peer discovery failed: {type(e).__name__}: {e}", file=sys.stderr)
     def _line(p):

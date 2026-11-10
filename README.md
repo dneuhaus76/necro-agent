@@ -45,8 +45,9 @@ sibling NECRO instance (own context, own model — it runs the task in its own U
 returns the final reply). If the peer is busy, the task is queued and runs after the
 current turn.
 
-**Multi-hop:** a peer turn may call another peer (chain, default max 2 hops —
-`peer_max_hops`), so instances can network and build multi-stage chains. The caller
+**Multi-hop:** a peer turn may call another peer (chain, `peer_max_hops`,
+default 1 = off — set 2+ for parent-child chains), so instances can network and
+build multi-stage chains. The caller
 is excluded from the candidate list (no bounce back), each hop is logged, and one
 wall-clock budget covers the whole chain (the receiver's watchdog is capped by the
 remaining time). `delegate`/`consult` are available inside peer turns by default
@@ -124,7 +125,7 @@ directory. Example:
   "max_turns": 200,
   "remote": true,
   "peer_host": "0.0.0.0",
-  "peer_max_hops": 2,
+  "peer_max_hops": 1,
   "peer_turn_subagents": true,
   "telegram_chats": "[chat-id]",
   "turn_timeout": 14400,

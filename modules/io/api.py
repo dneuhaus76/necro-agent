@@ -116,6 +116,41 @@ def peer_busy(inst, timeout=1):
         _PEER_BUSY[inst["id"]] = (busy, now)
         return busy
     return c[0] if c is not None else None  # stale beats unknown
+# N226 parent-child tree: claims keep the source from addressing a grandchild
+# directly. When my child X calls Y, X notifies me (its parent) via /api/claim
+# and I exclude Y from my peer list while Y's turn runs. Module-global (like
+# OWN_ID): per-process state of THIS instance.
+_PEER_CLAIMS = {}  # {child_id: (claimer_id, ts)}
+_PEER_CLAIMS_LOCK = threading.Lock()
+PEER_CLAIM_TTL = 900  # s - backstop for a crashed claimer (the chain budget is shorter)
+def peer_set_claim(child_id, claimer_id, op="claim"):
+    """Record (claim) or drop (release) a grandchild claim on THIS instance."""
+    with _PEER_CLAIMS_LOCK:
+        if op == "claim":
+            _PEER_CLAIMS[child_id] = (claimer_id, time.time())
+        else:
+            _PEER_CLAIMS.pop(child_id, None)
+def peer_excluded_ids():
+    """Ids to keep out of the peer list: claimed by my children (grandchildren),
+    not stale (the TTL covers a crashed claimer; dead peers drop out of the
+    list via discovery anyway)."""
+    now = time.time()
+    with _PEER_CLAIMS_LOCK:
+        return {c for c, (_, ts) in _PEER_CLAIMS.items() if now - ts < PEER_CLAIM_TTL}
+def peer_claim(inst, child_id, op="claim", timeout=2):
+    """Notify inst (my parent) that child_id is my child ('claim') or free again
+    ('release'). Best-effort: a failed notification only weakens the topology
+    hint, it never breaks the chain."""
+    import urllib.request
+    host = inst.get("ip") or "127.0.0.1"
+    try:
+        req = urllib.request.Request(f"http://{host}:{inst['port']}/api/claim",
+                                     json.dumps({"child": child_id, "op": op, "from": OWN_ID}).encode(),
+                                     {"Content-Type": "application/json", "X-Necro-Token": inst.get("token", "")})
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return r.status == 200
+    except Exception:
+        return False
 def peer_prompt(inst, task, timeout=None, hops=1, budget_left=None):
     """one-shot peer prompt call (HTTP POST /api/prompt). Returns the result
     string or an error string - the caller (run_tool) just forwards it.
@@ -252,6 +287,16 @@ def _make_handler(api):
         def do_POST(self):
             if self.headers.get("X-Necro-Token") != api.token:
                 return self._ok(401, {"error": "bad token"})
+            if self.path == "/api/claim":  # N226: parent-child topology hint (best-effort)
+                try:
+                    n = int(self.headers.get("Content-Length", 0))
+                    d = json.loads(self.rfile.read(n))
+                    child = str(d.get("child", ""))
+                    if child:
+                        peer_set_claim(child, d.get("from") or "?", d.get("op", "claim"))
+                except ValueError:
+                    return self._ok(400, {"error": "invalid JSON"})
+                return self._ok(200, {"ok": True})
             if self.path != "/api/prompt":
                 return self._ok(404, {"error": "not found"})
             try:

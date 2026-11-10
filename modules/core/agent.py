@@ -354,15 +354,22 @@ class Agent:
         return self.consult(ag, a["question"], blk)
 
     def _tool_peer(self, a, blk):
-        from modules.io.api import peer_instances, peer_prompt, peer_health, peer_busy, OWN_ID
+        from modules.io.api import (peer_instances, peer_prompt, peer_health, peer_busy, OWN_ID,
+                                    peer_claim, peer_excluded_ids)
         app = self.app
         # N225 multi-hop: in a peer turn the sender (app._peer_from) is excluded -
         # no bounce back to the caller, only forward peers (chain, not ping-pong)
         frm = getattr(app, "_peer_from", None)
-        ps = [x for x in peer_instances() if x["id"] != OWN_ID and x["id"] != frm]
+        # N226 parent-child: grandchildren (claimed by my children) are not direct
+        # targets - route via the child, not around it
+        excl = peer_excluded_ids()
+        ps = [x for x in peer_instances() if x["id"] != OWN_ID and x["id"] != frm and x["id"] not in excl]
         if not ps:
-            return "error: no sibling NECRO instance found"
+            extra = f" (excluded grandchildren: {', '.join(sorted(excl))})" if excl else ""
+            return f"error: no sibling NECRO instance found{extra}"
         p = next((x for x in ps if x["id"] == a.get("instance")), None)
+        if p is None and a.get("instance") in excl:
+            return f"error: peer {a['instance']} is a grandchild (claimed by a child) - route via your child"
         if p is None:  # no explicit target: idle peers first (cached status, N225)
             idle = [x for x in ps if peer_busy(x) is False]
             p = idle[0] if idle else ps[0]
@@ -379,7 +386,16 @@ class Agent:
         # peer_turn_timeout bounds it)
         t0, budget_total = getattr(app, "_chain_t0", None), getattr(app, "_chain_budget", None)
         budget = max(1, int(budget_total - (time.monotonic() - t0))) if t0 is not None else None
-        return peer_prompt(p, a["task"], hops=hops, budget_left=budget)
+        # N226: my parent (if this is a peer turn) must not see p as a direct
+        # target while p's turn runs - claim before, release after (best-effort)
+        parent = next((x for x in peer_instances() if x["id"] == frm), None) if frm else None
+        if parent:
+            peer_claim(parent, p["id"], "claim")
+        try:
+            return peer_prompt(p, a["task"], hops=hops, budget_left=budget)
+        finally:
+            if parent:
+                peer_claim(parent, p["id"], "release")
 
     def _tool_read(self, a, blk):
         return tools.read_file(a["path"], a.get("offset"), a.get("limit"))
