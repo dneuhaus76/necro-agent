@@ -153,13 +153,11 @@ class PeerAPI:
             msg, frm, ev = self.app._peer_queue.get()
             task = msg["content"]
             # a LOCAL turn may have started after the previous peer turn ended -
-            # wait for it (and for the queue to drain) before starting this one,
-            # otherwise two turns would run at once and race on app.messages.
-            # The user message is already in app.messages (appended by the POST
-            # handler under the lock); qsize() is not atomic with get(), but the
-            # 0.2 s re-check absorbs the race: a concurrently enqueued item is
-            # seen on the next loop pass.
-            while self.app.busy or self.app._peer_queue.qsize():
+            # wait for it before starting this one, otherwise two turns would
+            # run at once and race on app.messages. The worker is the sole
+            # consumer of the queue, so items are naturally processed one at a
+            # time; no qsize() check needed (that would deadlock with 2+ items).
+            while self.app.busy:
                 time.sleep(0.2)
             self.app.add("user", f"{self.app.peer_tag} [{frm}] {task}")
             self.app.db_sync()
