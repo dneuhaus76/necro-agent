@@ -3,7 +3,7 @@
 import codecs, hashlib, json, os, select, shutil, signal, socket, subprocess
 import bisect, sys, termios, threading, time, tty
 from pathlib import Path
-VERSION = "0.1.019"  # format: MAJOR.MINOR.PATCH (PATCH 3-stellig, 0-gepaddet)
+VERSION = "0.1.020"  # format: MAJOR.MINOR.PATCH (PATCH 3-stellig, 0-gepaddet)
 def load_cfg():
     """necro.cfg (JSON) from cwd, then from the script dir; env vars take precedence."""
     for d in (Path.cwd(), Path(__file__).resolve().parent):
@@ -309,6 +309,7 @@ class App(KeyHandler):
         self._queued, self._queued_text, self._queued_block = False, "", None  # queued prompt state
         self._tg_queued = None  # (text, chat_id, sender) queued while busy: runs right after this turn
         self._spin = " "  # last drawn spinner frame; a tick without content change redraws only the header
+        self._last_reply = None  # dict of the last assistant message appended in a turn (peer reply lookup)
         self._last_cursor = None  # (abs row, col) of the wanted physical cursor position
         self._last_input_rows = set()  # rows holding input lines (resize cleanup)
         self._last_view = {}  # row -> last written line (incremental draw)
@@ -834,6 +835,7 @@ class App(KeyHandler):
                     m["tool_calls"] = [{"id": c["id"], "type": "function", "function": {
                         "name": c["name"], "arguments": c["args"] or "{}"}} for c in calls]
                 self.messages.append(m)
+                self._last_reply = m  # identity for the peer reply lookup (modules/io/api.py)
                 if not calls:
                     self.db_sync()
                     if chat_id is not None:  # final reply of a telegram turn goes back to the chat

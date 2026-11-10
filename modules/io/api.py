@@ -247,8 +247,11 @@ def _make_handler(api):
             # compact() may replace/shrink app.messages mid-turn, which would make the
             # old messages[before:] slice empty (reply lost -> '(no output)') or wrong.
             _ = before_msgs  # keep alive until both lookups below are done
-            text = next((m["content"] for m in reversed(app.messages)
-                         if m["role"] == "assistant" and m.get("content") and id(m) not in before), "")
+            # identity of the assistant message appended by THIS turn (set in the
+            # turn loop); decoupled from the tail-invariant (compact() keep-window)
+            # and from CPython id()/GC semantics of a reverse-scan.
+            last = getattr(app, "_last_reply", None)
+            text = last.get("content", "") if last and id(last) not in before else ""
             ntools = sum(1 for m in app.messages if m["role"] == "tool" and m.get("tool_call_id") not in before_tci)
             self._ok(200, {"result": text or "(no output)", "tool_calls": ntools})
     return H
