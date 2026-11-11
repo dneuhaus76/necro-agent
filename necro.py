@@ -879,6 +879,12 @@ class App(KeyHandler):
                     if chat_id is not None:  # final reply of a telegram turn goes back to the chat
                         self.tg.send(chat_id, "✅ done")
                         self.tg.send(chat_id, text or "(no output)")
+                    elif not text.strip():
+                        # N232: a turn that produced only reasoning (no content, no
+                        # tool calls) ends silently in the TUI - the user sees the
+                        # thinking block, then an idle prompt, and assumes it stalled.
+                        # Show a marker so "done with no visible output" is visible.
+                        self.add("info", "(no output - turn ended with reasoning only)")
                     return
                 tt = time.monotonic()
                 results = []
