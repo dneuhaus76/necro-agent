@@ -133,10 +133,15 @@ def peer_set_claim(child_id, claimer_id, op="claim"):
 def peer_excluded_ids():
     """Ids to keep out of the peer list: claimed by my children (grandchildren),
     not stale (the TTL covers a crashed claimer; dead peers drop out of the
-    list via discovery anyway)."""
+    list via discovery anyway). Stale entries are removed here (the function is
+    called on every peer call, so this is the natural cleanup point - without
+    it a crashed claimer would leak its entry forever, unbounded growth)."""
     now = time.time()
     with _PEER_CLAIMS_LOCK:
-        return {c for c, (_, ts) in _PEER_CLAIMS.items() if now - ts < PEER_CLAIM_TTL}
+        stale = [c for c, (_, ts) in _PEER_CLAIMS.items() if now - ts >= PEER_CLAIM_TTL]
+        for c in stale:
+            del _PEER_CLAIMS[c]
+        return set(_PEER_CLAIMS)
 def peer_claim(inst, child_id, op="claim", timeout=2):
     """Notify inst (my parent) that child_id is my child ('claim') or free again
     ('release'). Best-effort: a failed notification only weakens the topology
