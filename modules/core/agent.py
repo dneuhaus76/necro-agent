@@ -422,7 +422,7 @@ class Agent:
             p = idle[0] if idle else ps[0]
         hops = getattr(app, "_peer_hops", 0) + 1  # 1 = direct call from a local turn
         if blk is not None:  # live progress: show the contacted peer id (primary terminal)
-            self.app.set_head(blk, f"peer  [{p['id']}] contacting... (hop {hops})")
+            self.app.set_head(blk, f"peer  [{p['id']}] (hop {hops})")
         app.add("info", f"peer hop {hops}: {OWN_ID or '?'} -> {p['id']}")  # chain trace (N225)
         _, err = peer_health(p)  # reachability check before sending a big task
         if err:
