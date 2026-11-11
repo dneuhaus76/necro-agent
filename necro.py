@@ -3,7 +3,7 @@
 import codecs, hashlib, json, os, select, shutil, signal, socket, subprocess
 import bisect, sys, termios, threading, time, tty
 from pathlib import Path
-VERSION = "0.1.027"  # format: MAJOR.MINOR.PATCH (PATCH 3-stellig, 0-gepaddet)
+VERSION = "0.1.028"  # format: MAJOR.MINOR.PATCH (PATCH 3-stellig, 0-gepaddet)
 def load_cfg():
     """necro.cfg (JSON) from cwd, then from the script dir; env vars take precedence."""
     for d in (Path.cwd(), Path(__file__).resolve().parent):
@@ -818,6 +818,7 @@ class App(KeyHandler):
             self.tg.typing(chat_id)  # show "typing…" while we work
             threading.Thread(target=ticker, daemon=True).start()
         tg_milestone = 0  # progress milestone every TG_MILESTONE_EVERY steps (telegram turns only)
+        self._last_turn_error = None  # N233: abort reason for the peer reply (do_POST reads it)
         try:
             self.turns += 1
             if MAX_TURNS and self.turns > MAX_TURNS:  # per-session turn cap
@@ -913,7 +914,14 @@ class App(KeyHandler):
                     self.tg.send(chat_id, f"⏳ milestone {tg_milestone}: step {i + 1}/{MAX_STEPS}")
             self.add("info", f"max steps ({MAX_STEPS}) reached")
         except Exception as e:
-            err = "aborted" if self.stop.is_set() else f"{type(e).__name__}: {e}"
+            if self.stop.is_set():
+                # N233: a watchdog timeout sets stop too - tell them apart so the
+                # parent (do_POST) can report "turn timeout" instead of "aborted"
+                wd = getattr(self, "_watchdog_fired", None)
+                err = f"turn timeout (watchdog, {wd} s)" if wd else "aborted"
+            else:
+                err = f"{type(e).__name__}: {e}"
+            self._last_turn_error = err  # N233: abort reason for the peer reply (do_POST)
             self.add("error", err)  # aborted gets the error colour, like an LLM connection failure
         finally:
             try:  # the trace must not break the turn (e.g. disk full)

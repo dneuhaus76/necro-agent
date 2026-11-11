@@ -259,7 +259,14 @@ class PeerAPI:
                     pass  # malformed budget in the body - fall back to the own timeout
             self.app._chain_t0 = time.monotonic()
             self.app._chain_budget = tmo
-            watchdog = threading.Timer(tmo, self.app.stop.set)
+            # N233: the watchdog marks itself so turn()'s except-block can tell a
+            # timeout apart from a user abort (both set stop) - the parent then
+            # gets "turn timeout (watchdog, N s)" instead of a bare "aborted"
+            self.app._watchdog_fired = None
+            def _wd_fire():
+                self.app._watchdog_fired = tmo
+                self.app.stop.set()
+            watchdog = threading.Timer(tmo, _wd_fire)
             watchdog.start()
             try:
                 self.app.turn(done=ev)
@@ -347,5 +354,14 @@ def _make_handler(api):
             last = getattr(app, "_last_reply", None)
             text = last.get("content", "") if last and id(last) not in before else ""
             ntools = sum(1 for m in app.messages if m["role"] == "tool" and m.get("tool_call_id") not in before_tci)
-            self._ok(200, {"result": text or "(no output)", "tool_calls": ntools})
+            if text:
+                result = text
+            else:
+                # N233: no reply this turn. Distinguish a clean reasoning-only end
+                # from an abort so the parent can act (timeout -> raise budget /
+                # shorten task; stagnation -> reword; error -> retry). _last_turn_error
+                # is reset at the start of every turn, so it reflects THIS turn.
+                terr = getattr(app, "_last_turn_error", None)
+                result = f"(aborted: {terr})" if terr else "(no output)"
+            self._ok(200, {"result": result, "tool_calls": ntools})
     return H
