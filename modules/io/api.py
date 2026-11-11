@@ -247,7 +247,9 @@ class PeerAPI:
             tmo = self.turn_timeout
             if budget_left is not None:
                 try:
-                    tmo = min(tmo, max(1, int(budget_left)))
+                    # floor 0.2 s (not 1 s) so sub-second chain budgets still cap
+                    # the watchdog; float (not int) keeps fractional budgets precise
+                    tmo = min(tmo, max(0.2, float(budget_left)))
                 except (ValueError, TypeError):
                     pass  # malformed budget in the body - fall back to the own timeout
             self.app._chain_t0 = time.monotonic()
