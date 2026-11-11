@@ -1,11 +1,13 @@
-# NECROMANCER – Peering & Beratung
+# NECROMANCER – Peering & Consultation
 
-**Peer first.** Peering ist der Haupt-Parallelisierungshebel dieses Projekts; swarm/consult sind sekundär.
+**Peer first.** Peering is the main parallelization lever of this project; swarm/consult are secondary.
 
-- **`peer`** (sibling NECRO, eigener Kontext + UI, gibt nur die finale Antwort): für parallele Arbeit, eigene Agent-Turns, (Peer ruft Peer). Instanzen: siehe Tool-Beschreibung (Discovery `/tmp/necro`, Status idle/busy). Sibling soll Skill laden `~/.pi/agent/skills/brainstorm/SKILL.md`.
-- **`consult`** (bot-to-bot, max. 3 Follow-ups, Consultant sieht nur deine Antworten): für Expertise, Reviews, Zweitmeinung. Consultant bekommt als Kontext `~/.pi/agent/skills/brainstorm/SKILL.md` (Pfad reicht – Swarm-Agenten teilen das Home).
-  - "Gutes Modell" = grosse Parameterzahl im Namen (z. B. '`-20B`' >=  ja, `-2B` nein). Beim Peering gilt das nicht: da nehme ich den Peer, der online ist.
+First check whether you are Parent or Sibling. If Sibling, load the skill `~/.pi/agent/skills/brainstorm/SKILL.md`.
 
-**Wann NICHT peeren/consulten:** Peer offline (Tool-Error → später retryen), Task zu klein für den Overhead, Antwort sofort nötig (Peer-Queue wartet).
+- **`peer`** (sibling NECRO, own context + UI, returns only the final answer): for parallel work, own agent turns, (peer calls peer). Instances: see tool description (discovery `/tmp/necro`, status idle/busy).
+- **`consult`** (bot-to-bot, max. 3 follow-ups, consultant only sees your answers): for expertise, reviews, second opinions. The consultant gets `~/.pi/agent/skills/brainstorm/SKILL.md` as context (the path is enough – swarm agents share the home).
+  - "Good model" = large parameter count in the name (e.g. `-20B` = yes, `-2B` = no). This does not apply to peering: there I take the peer that is online.
 
-**Motivation:** Ein einzelner Agent ist langsam und einseitig. Zwei Peers mit unterschiedlichen Modellen finden schneller, was einer übersehen würde – parallel statt nacheinander, und gegenseitige Kontrolle statt Selbsttäuschung.
+**When NOT to peer/consult:** peer offline (tool error → retry later), task too small for the overhead, answer needed immediately (peer queue waits).
+
+**Motivation:** A single agent is slow and one-sided. Two peers with different models find faster what one would overlook – parallel instead of sequential, and mutual control instead of self-deception.
