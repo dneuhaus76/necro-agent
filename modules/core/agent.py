@@ -4,9 +4,11 @@ Pure logic: no TUI. The App is passed in and used for shared state
 (messages, model, ctx, stop, conns) and UI hooks (add/append/set_head).
 Config values (base url, timeouts, tool lists, swarm) are injected at
 construction so this module has no import dependency on necro.py."""
+import hashlib
 import json
 import os
 import re
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 
@@ -18,6 +20,51 @@ from modules.ui.subagent import progress_head, subagent_prompt
 CONSULT_TRIM = 2000  # max chars per message in the consult remote context
 RETRY_ATTEMPTS = 8  # fast start - the inference server may still load the model
 RETRY_MAX_WAIT = 10  # cap (s) for the exponential backoff between attempts
+
+# N231: the model sometimes emits the same peer call twice in one step (parallel
+# tool calls, identical instruction). run_calls fires both in parallel -> two POSTs
+# to the same peer. Dedup: an identical in-flight call is waited on, not re-fired.
+_PEER_INFLIGHT = {}  # key (peer_id, task-digest) -> {"lock", "done", "result"}
+_PEER_INFLIGHT_GUARD = threading.Lock()
+
+
+def _peer_inflight_slot(key):
+    """Get-or-create the dedup slot for key; opportunistically prune finished
+    slots so the dict stays bounded (a waiter already holds its own slot object,
+    so dropping the dict entry is safe)."""
+    with _PEER_INFLIGHT_GUARD:
+        if len(_PEER_INFLIGHT) > 256:  # cap: drop finished (not locked) slots
+            for k in [k for k, s in _PEER_INFLIGHT.items() if not s["lock"].locked()]:
+                del _PEER_INFLIGHT[k]
+        s = _PEER_INFLIGHT.get(key)
+        if s is None:
+            s = {"lock": threading.Lock(), "done": threading.Event(), "result": None}
+            _PEER_INFLIGHT[key] = s
+        return s
+
+
+def _peer_call_dedup(key, fn):
+    """Run fn() for key; if an identical call is already in flight, wait for it
+    and return its result (or re-raise its exception) instead of firing a second
+    request (N231)."""
+    slot = _peer_inflight_slot(key)
+    if not slot["lock"].acquire(blocking=False):  # an identical call owns the slot
+        slot["done"].wait()
+        if slot.get("error") is not None:
+            raise slot["error"]
+        return slot["result"]
+    slot["done"].clear()  # fresh run - a previous finished result is stale now
+    slot["error"] = None
+    try:
+        res = fn()
+        slot["result"] = res
+        return res
+    except Exception as e:
+        slot["error"] = e
+        raise
+    finally:
+        slot["done"].set()
+        slot["lock"].release()
 
 
 class Agent:
@@ -391,8 +438,12 @@ class Agent:
         parent = next((x for x in peer_instances() if x["id"] == frm), None) if frm else None
         if parent:
             peer_claim(parent, p["id"], "claim")
+        # N231: dedup an identical in-flight peer call (same target + same task)
+        # - the model sometimes emits it twice in one step and run_calls fires both
+        # in parallel; the second one waits on the first instead of re-firing.
+        key = (p["id"], hashlib.sha1(a["task"].encode()).hexdigest())
         try:
-            return peer_prompt(p, a["task"], hops=hops, budget_left=budget)
+            return _peer_call_dedup(key, lambda: peer_prompt(p, a["task"], hops=hops, budget_left=budget))
         finally:
             if parent:
                 peer_claim(parent, p["id"], "release")
