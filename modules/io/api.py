@@ -122,7 +122,10 @@ def peer_busy(inst, timeout=1):
 # OWN_ID): per-process state of THIS instance.
 _PEER_CLAIMS = {}  # {child_id: (claimer_id, ts)}
 _PEER_CLAIMS_LOCK = threading.Lock()
-PEER_CLAIM_TTL = 900  # s - backstop for a crashed claimer (the chain budget is shorter)
+PEER_CLAIM_TTL = 900  # s - backstop for a crashed claimer; PeerAPI.__init__ re-derives it
+                      # from turn_timeout (turn_timeout + 600) so a long peer turn does not
+                      # drop its own claim mid-flight (was hard-coded 900 s < 3600 s cfg
+                      # peer_turn_timeout -> a live claim went stale while the turn still ran)
 def peer_set_claim(child_id, claimer_id, op="claim"):
     """Record (claim) or drop (release) a grandchild claim on THIS instance."""
     with _PEER_CLAIMS_LOCK:
@@ -192,9 +195,12 @@ class PeerAPI:
     def __init__(self, app, host="127.0.0.1", port=0, turn_timeout=PEER_TURN_TIMEOUT):
         """host/port configurable: Docker needs 0.0.0.0 + a fixed, exposed port.
         turn_timeout (s): max wall time of a peer turn (watchdog + HTTP waits)."""
-        global OWN_ID
+        global OWN_ID, PEER_CLAIM_TTL
         self.app = app
         self.turn_timeout = turn_timeout
+        # claim backstop must outlive the longest peer turn (turn_timeout) + queue wait,
+        # else a live claim goes stale mid-flight (was hard-coded 900 s < 3600 s cfg)
+        PEER_CLAIM_TTL = max(PEER_CLAIM_TTL, turn_timeout + 600)
         self.id = os.urandom(4).hex()
         OWN_ID = self.id  # self-identity for sibling filtering (PID is not unique across containers)
         self.token = os.urandom(12).hex()

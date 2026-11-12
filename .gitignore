@@ -7,7 +7,6 @@
 _docs/*.lock
 !modules/
 !emblem
-!NECRO.md
 !.gitignore
 **/__pycache__/
 *.pyc

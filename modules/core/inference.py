@@ -15,11 +15,14 @@ def token_for(base, auth):
         if k in (base, u.hostname, host) and isinstance(v, str):
             return v
     return None
-def open_conn(base, body, conns=None, timeout=900, token=None):
+def open_conn(base, body, conns=None, timeout=300, token=None):
     """POST /chat/completions and return (conn, response). On error the connection
     is closed and dropped from conns; the exception propagates to the caller.
     timeout = per-socket-operation timeout (a hung stream must not block the turn
-    forever - now configurable via cfg 'step_timeout' / NECRO_STEP_TIMEOUT).
+    forever - now configurable via cfg 'step_timeout' / NECRO_STEP_TIMEOUT). The
+    default (300 s) matches the STEP_TIMEOUT default so a call without an explicit
+    timeout does not silently get 3x longer than intended (was 900 s, a relic of
+    the pre-STEP_TIMEOUT hardcode).
     token = optional access token sent as 'Authorization: Bearer <token>'."""
     u = urlparse(base)
     cls = http.client.HTTPSConnection if u.scheme == "https" else http.client.HTTPConnection
