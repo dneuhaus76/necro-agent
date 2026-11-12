@@ -70,7 +70,7 @@ def _peer_call_dedup(key, fn):
 class Agent:
     def __init__(self, app, base, step_timeout, tools_list, sub_tools, swarm, swarm_up,
                  agents_md, agents_md_path, auth=None, subagent_delegate=False,
-                 subagent_max_depth=1):
+                 subagent_max_depth=1, max_output_tokens=0):
         self.app = app  # App: shared state (messages/model/ctx/stop/conns) + UI hooks
         self.base = base
         self.step_timeout = step_timeout
@@ -81,6 +81,8 @@ class Agent:
         # (max nesting levels instead of trusting the 10-step loop budget)
         self.subagent_delegate = subagent_delegate
         self.subagent_max_depth = subagent_max_depth
+        # N238: "think less" - output token cap when reasoning is off (0 = no cap)
+        self.max_output_tokens = max_output_tokens
         self._deleg_sub = 0  # nested delegate calls (per-turn, reset via reset_counters())
         self._cur_depth = 0  # nesting level of the running loop (0 = main agent)
         self.swarm = swarm  # list of {url, model}
@@ -109,6 +111,9 @@ class Agent:
         # the abort tracking (app.conns)
         app = self.app
         body["thinking"] = app.reasoning
+        # N238: reasoning off -> cap the output (best effort, server-specific)
+        if not app.reasoning and self.max_output_tokens > 0:
+            body.setdefault("max_tokens", self.max_output_tokens)
         body["model"] = model or app.model
         b = base or self.base
         token = inference.token_for(b, self.auth)  # optional per-server access token

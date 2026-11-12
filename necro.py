@@ -3,7 +3,7 @@
 import codecs, hashlib, json, os, select, shutil, signal, socket, subprocess
 import bisect, sys, termios, threading, time, tty
 from pathlib import Path
-VERSION = "0.1.032"  # format: MAJOR.MINOR.PATCH (PATCH 3-stellig, 0-gepaddet)
+VERSION = "0.1.033"  # format: MAJOR.MINOR.PATCH (PATCH 3-stellig, 0-gepaddet)
 def load_cfg():
     """necro.cfg (JSON) from cwd, then from the script dir; env vars take precedence."""
     for d in (Path.cwd(), Path(__file__).resolve().parent):
@@ -81,6 +81,9 @@ PEER_TURN_SUBAGENTS = _flag("NECRO_PEER_TURN_SUBAGENTS", "peer_turn_subagents", 
 # nesting levels (explicit limit instead of trusting the 10-step loop budget).
 SUBAGENT_DELEGATE = _flag("NECRO_SUBAGENT_DELEGATE", "subagent_delegate", False)
 SUBAGENT_MAX_DEPTH = _int("NECRO_SUBAGENT_MAX_DEPTH", "subagent_max_depth", 1)
+# N238: "think less" per request - when reasoning is OFF, cap the output tokens
+# (best effort: servers differ in how they count reasoning tokens). 0 = off.
+MAX_OUTPUT_TOKENS = _int("NECRO_MAX_OUTPUT_TOKENS", "max_output_tokens", 0)
 REMOTE_ORIG = REMOTE  # swarm resolution uses the original value (PEERING adds no swarm)
 REMOTE = REMOTE or PEERING
 # chat whitelist (env NECRO_TELEGRAM_CHATS or cfg 'telegram_chats', comma-separated
@@ -375,7 +378,8 @@ class App(KeyHandler):
         self.agent = agent_mod.Agent(self, BASE, STEP_TIMEOUT, TOOLS, SUB_TOOLS, SWARM, SWARM_UP,
                                      AGENTS_MD, AGENTS_MD_PATH, auth=CFG.get("auth"),
                                      subagent_delegate=SUBAGENT_DELEGATE,
-                                     subagent_max_depth=SUBAGENT_MAX_DEPTH)  # agent loop (pure logic)
+                                     subagent_max_depth=SUBAGENT_MAX_DEPTH,
+                                     max_output_tokens=MAX_OUTPUT_TOKENS)  # agent loop (pure logic)
     # ---- db
     def _note_cwd(self):
         """Detect a working-dir change (e.g. via a bash tool call) and flash the status line."""

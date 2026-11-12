@@ -43,6 +43,11 @@ can still be prompted to do such things.
 10-step loop budget, is the limit). `consult` stays off inside sub-agents. Nested
 calls are counted in the turn trace (`delegates.sub_delegates`).
 
+**"Think less" (opt-in):** `max_output_tokens` (default `0` = off) caps the output
+tokens of every request **when reasoning is off** — a best-effort way to keep
+answers short without changing the model (reasoning-token counting is
+server-specific; the reliable alternative is a fast/non-thinking model).
+
 ### Peer
 
 When several NECRO sessions run against **different backends**, the sessions can
@@ -149,6 +154,7 @@ directory. Example:
   "peer_turn_subagents": true,
   "subagent_delegate": false,
   "subagent_max_depth": 1,
+  "max_output_tokens": 0,
   "telegram_chats": "[chat-id]",
   "turn_timeout": 14400,
   "_doc_colors": {
