@@ -147,31 +147,6 @@ def menu_line(items, sel, width):
     if off + n < len(items):
         segs.append(("›", ""))
     return emit(segs, DARK)
-def table(blk, width, base):
-    rows = [[c.strip() for c in r.strip().strip("|").split("|")] for r in blk]
-    rows = [r for r in rows if not all(re.fullmatch(r":?-{2,}:?", c) for c in r)]
-    if not rows:
-        return []
-    n = max(map(len, rows))
-    segs = [[inline(c) for c in r + [""] * (n - len(r))] for r in rows]
-    cwid = [max(1, max(sw("".join(t for t, _ in sc[j])) for sc in segs)) for j in range(n)]
-    while sum(cwid) + 3 * (n - 1) > width and max(cwid) > 3:
-        cwid[cwid.index(max(cwid))] -= 1
-    out = []
-    for ri, sc in enumerate(segs):
-        cells = [wrap_segs([(t, s + ("b" if ri == 0 else "")) for t, s in c], cwid[j])
-                 for j, c in enumerate(sc)]
-        for k in range(max(len(c) for c in cells)):
-            line = []
-            for j, c in enumerate(cells):
-                l = c[k] if k < len(c) else []
-                line += l + [(" " * (cwid[j] - sum(sw(t) for t, _ in l)), "")]
-                if j < n - 1:
-                    line.append((" │ ", ""))
-            out.append(emit(line, base))
-        if ri == 0 and len(segs) > 1:
-            out.append(emit([("─┼─".join("─" * w for w in cwid), "")], DARK))
-    return out
 def diff_view(src, old, new):
     """Numbered diff of one edit (old-file line numbers) for display and model context."""
     start = src[:src.index(old)].count("\n") + 1
@@ -205,12 +180,6 @@ def md_lines(text, width, base):
         if code:
             for ch in chunks(ln, width - 2):
                 out.append(emit([("  " + ch + " " * (width - 2 - sw(ch)), "c")], base))
-        elif s.startswith("|"):
-            blk = [ln]
-            while i < len(rows) and rows[i].strip().startswith("|"):
-                blk.append(rows[i])
-                i += 1
-            out += table(blk, width, base)
         elif (m := re.match(r"\s{0,3}(#{1,6})\s+(.*)", ln)):
             out += [emit(l, base) for l in wrap_segs(inline(m[2], "bu" if len(m[1]) < 3 else "b"), width)]
         elif re.fullmatch(r"\s*([-*_])\1{2,}\s*", ln):

@@ -22,7 +22,7 @@ Structure: `modules/core/` (pure logic), `modules/ui/` (rendering/sub-agent), `m
 
 | Module | Purpose | Public API | Dependencies |
 |--------|---------|------------|--------------|
-| ui.render | Text/Markdown rendering, SGR color codes, word wrap | `cw, sw, clean, chunks, fit, sgr, emit, inline, wrap_segs, table, diff_view, md_lines, menu_line, set_palette, fg, bg, CHOCOLATE, GREY, DARK, RED, TELEGRAM, EMBLEM` | core.palette |
+| ui.render | Text/Markdown rendering, SGR color codes, word wrap | `cw, sw, clean, chunks, fit, sgr, emit, inline, wrap_segs, diff_view, md_lines, menu_line, set_palette, fg, bg, CHOCOLATE, GREY, DARK, RED, TELEGRAM, EMBLEM` | core.palette |
 | ui.subagent | Sub-agent prompt and live progress | `subagent_prompt, progress_head` | none |
 | ui.keys | Key handling: key dispatch, TAB completion, history navigation, CSI sequences, mouse mode, raw input feed | `KeyHandler` (mixin for App), `MOUSE_ON`, `MOUSE_OFF` | none (stdlib) |
 

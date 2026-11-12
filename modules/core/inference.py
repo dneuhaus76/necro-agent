@@ -1,12 +1,16 @@
 """NECRO inference HTTP layer: connection handling + SSE stream parsing.
 Pure functions of (base, body) - no App state; the caller passes the connection
 list so abort() can close in-flight requests (main stream + swarm sub-requests)."""
-import http.client, json
+import http.client, json, os
 from urllib.parse import urlparse
 def token_for(base, auth):
-    """Optional per-server access token from cfg 'auth' ({url or host:port: token}).
-    None when the key is absent (no auth header sent) - the token is a nice-to-have,
-    not a requirement."""
+    """Optional per-server access token. Priority: env NECRO_API_TOKEN (global
+    override, e.g. for OpenRouter via NECRO_BASE_URL), then cfg 'auth'
+    ({url or host:port: token}). None when nothing matches (no auth header sent)
+    - the token is a nice-to-have, not a requirement."""
+    env = os.environ.get("NECRO_API_TOKEN")
+    if env:
+        return env
     if not isinstance(auth, dict):
         return None
     u = urlparse(base)

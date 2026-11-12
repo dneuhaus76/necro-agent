@@ -496,7 +496,7 @@ class Agent:
         ms = int((time.monotonic() - t0) * 1000)
         if not blk.live:  # bash already streamed its output into the block
             self.app.append(blk, "\n" + res)
-        if len(res) > tools.CONTENT_CAP:  # keep head + tail (the middle is usually the noise)
+        if len(res) > tools.CONTENT_CAP + 100:  # +100 tolerance for tool-specific markers (read_file continuation)
             half = tools.CONTENT_CAP // 2
             res = res[:half] + "\n…[truncated]…\n" + res[-half:]
         return c, res, ms

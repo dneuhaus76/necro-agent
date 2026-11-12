@@ -15,6 +15,7 @@ BASH_TIMEOUT = 120  # s, wall-time cap of the bash tool (SSOT: run_bash default,
 TOOL_OUT_CAP = 8000  # max chars of tool output sent to the model (bash + grep)
 CONTENT_CAP = 20000  # max chars of file/context content sent to the model (SSOT: read_file,
                      # tool-result truncation in agent._run_one, MD context load in necro.py)
+GREP_MAX_COUNT = 100  # max matches per file for the grep tool (SSOT: run_grep, tool description)
 def cap_text(o, cap=TOOL_OUT_CAP):
     """Cut tool output to cap chars with a truncation marker (SSOT for bash + grep)."""
     return o[:cap] + "\n…[truncated]" if len(o) > cap else o
@@ -72,7 +73,7 @@ def run_bash(command, stop, on_line=None, timeout=BASH_TIMEOUT):
     return "".join(out_lines), p.returncode, timed_out, stop.is_set()
 def run_grep(pattern, path="."):
     """rg (fallback grep -rnE), 30 s timeout, TOOL_OUT_CAP cap."""
-    cmd = ["rg", "-n", "--max-count", "100", "--", pattern, path or "."]
+    cmd = ["rg", "-n", "--max-count", str(GREP_MAX_COUNT), "--", pattern, path or "."]
     if not shutil.which("rg"):  # fallback for systems without ripgrep
         cmd = ["grep", "-rnE", "--", pattern, path or "."]
     p = subprocess.run(cmd, capture_output=True, text=True, timeout=30, errors="replace")
