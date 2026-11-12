@@ -37,6 +37,12 @@ Both tools are only registered when a `swarm` is configured in `necro.cfg`.
 while it is busy. Note: this is a tool-level guard, not a hard guarantee — the model
 can still be prompted to do such things.
 
+**Nested delegate (opt-in):** `subagent_delegate` (default `false`) re-adds
+`delegate` to sub-agents for parallel decomposition. Nesting is explicitly capped by
+`subagent_max_depth` (default 1 = direct delegate only, no nesting — the cap, not the
+10-step loop budget, is the limit). `consult` stays off inside sub-agents. Nested
+calls are counted in the turn trace (`delegates.sub_delegates`).
+
 ### Peer
 
 When several NECRO sessions run against **different backends**, the sessions can
@@ -141,6 +147,8 @@ directory. Example:
   "peer_host": "0.0.0.0",
   "peer_max_hops": 1,
   "peer_turn_subagents": true,
+  "subagent_delegate": false,
+  "subagent_max_depth": 1,
   "telegram_chats": "[chat-id]",
   "turn_timeout": 14400,
   "_doc_colors": {

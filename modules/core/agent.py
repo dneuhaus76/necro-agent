@@ -69,13 +69,20 @@ def _peer_call_dedup(key, fn):
 
 class Agent:
     def __init__(self, app, base, step_timeout, tools_list, sub_tools, swarm, swarm_up,
-                 agents_md, agents_md_path, auth=None):
+                 agents_md, agents_md_path, auth=None, subagent_delegate=False,
+                 subagent_max_depth=1):
         self.app = app  # App: shared state (messages/model/ctx/stop/conns) + UI hooks
         self.base = base
         self.step_timeout = step_timeout
         self.auth = auth  # optional cfg 'auth' {server: token}
         self.tools = tools_list  # TOOLS (main loop)
         self.sub_tools = sub_tools  # SUB_TOOLS (sub-agents: no delegate/consult/peer)
+        # N236: delegate inside sub-agents (toggle, default off) + explicit depth cap
+        # (max nesting levels instead of trusting the 10-step loop budget)
+        self.subagent_delegate = subagent_delegate
+        self.subagent_max_depth = subagent_max_depth
+        self._deleg_sub = 0  # nested delegate calls (per-turn, reset via reset_counters())
+        self._cur_depth = 0  # nesting level of the running loop (0 = main agent)
         self.swarm = swarm  # list of {url, model}
         self.swarm_up = swarm_up  # live availability dict (mutated by the background check)
         self.agents_md = agents_md
@@ -85,7 +92,16 @@ class Agent:
 
     def reset_counters(self):
         """Reset the per-turn delegation counters (called by App.turn before each turn)."""
-        self._deleg_fallbacks, self._deleg_steps = 0, 0
+        self._deleg_fallbacks, self._deleg_steps, self._deleg_sub = 0, 0, 0
+
+    def subagent_tools(self, depth=1):
+        """N236: toolset of a sub-agent at nesting depth (1 = direct delegate).
+        delegate is only re-added when the toggle is on AND the depth cap is not
+        reached (explicit limit instead of trusting the 10-step loop budget)."""
+        names = {t["function"]["name"] for t in self.sub_tools}
+        if self.subagent_delegate and depth < self.subagent_max_depth:
+            names.add("delegate")
+        return [t for t in self.tools if t["function"]["name"] in names]
 
     # ---- inference
     def request(self, body, base=None, model=None):
@@ -139,10 +155,10 @@ class Agent:
                 self.done(conn)
         return self._retry(once, "complete")
 
-    def complete_tools(self, msgs, base, model):
+    def complete_tools(self, msgs, base, model, tools=None):
         """Non-streaming completion with tools (for swarm sub-agents); (content, calls)."""
         def once():
-            conn, r = self.request({"messages": msgs, "tools": self.sub_tools, "stream": False}, base, model)
+            conn, r = self.request({"messages": msgs, "tools": tools or self.sub_tools, "stream": False}, base, model)
             try:
                 return json.loads(r.read())["choices"][0]["message"]
             finally:
@@ -156,57 +172,63 @@ class Agent:
             c["id"] = c["id"] or f"call_{n}"  # deterministic fallback: stable across retries (F6)
         return m.get("content") or "", calls
 
-    def _agent_loop(self, sysp, task, base, model, log, blk=None):
+    def _agent_loop(self, sysp, task, base, model, log, blk=None, tools=None):
         """Sub-agent tool loop (max 10 steps) on (base, model); returns the final text.
         while it runs the tool block header shows live progress (step + elapsed) -
         a delegate can take minutes, the user must see the session is working."""
         t0 = time.monotonic()
         msgs = [{"role": "system", "content": sysp}, {"role": "user", "content": task}]
-        for step in range(1, 11):
-            self._deleg_steps += 1  # sub-agent work volume
-            if blk is not None:  # live progress in the block header
-                self.app.set_head(blk, progress_head(model, step, 10, time.monotonic() - t0))
-            if self.app.stop.is_set():
-                raise RuntimeError("aborted")
-            text, calls = self.complete_tools(msgs, base, model)
-            m = {"role": "assistant", "content": text or None}
-            if calls:
-                m["tool_calls"] = [{"id": c["id"], "type": "function", "function": {
-                    "name": c["name"], "arguments": c["args"] or "{}"}} for c in calls]
-            msgs.append(m)
-            if text:
-                log(text)
-            if not calls:
-                return text or "(no output)"
-            for c in calls:
-                try:
-                    a = json.loads(c["args"] or "{}")
-                    brief = a.get("command") or a.get("path") or ""
-                except ValueError:
-                    brief = "?"
-                log(f"  {c['name']}  {brief}")
-                res = self.run_tool(c)
-                log(f"  \u2192 {res[:400]}")
-                msgs.append({"role": "tool", "tool_call_id": c["id"], "content": res})
-        return "(max 10 steps reached)"
+        self._cur_depth += 1  # nesting level for nested delegate (N236)
+        try:
+            for step in range(1, 11):
+                self._deleg_steps += 1  # sub-agent work volume
+                if blk is not None:  # live progress in the block header
+                    self.app.set_head(blk, progress_head(model, step, 10, time.monotonic() - t0))
+                if self.app.stop.is_set():
+                    raise RuntimeError("aborted")
+                text, calls = self.complete_tools(msgs, base, model, tools)
+                m = {"role": "assistant", "content": text or None}
+                if calls:
+                    m["tool_calls"] = [{"id": c["id"], "type": "function", "function": {
+                        "name": c["name"], "arguments": c["args"] or "{}"}} for c in calls]
+                msgs.append(m)
+                if text:
+                    log(text)
+                if not calls:
+                    return text or "(no output)"
+                for c in calls:
+                    try:
+                        a = json.loads(c["args"] or "{}")
+                        brief = a.get("command") or a.get("path") or ""
+                    except ValueError:
+                        brief = "?"
+                    log(f"  {c['name']}  {brief}")
+                    res = self.run_tool(c)
+                    log(f"  \u2192 {res[:400]}")
+                    msgs.append({"role": "tool", "tool_call_id": c["id"], "content": res})
+            return "(max 10 steps reached)"
+        finally:
+            self._cur_depth -= 1
 
-    def delegate(self, ag, task, blk=None):
+    def delegate(self, ag, task, blk=None, depth=1):
         """Run a sub-agent loop on a swarm agent (own context, same tools, max 10 steps).
         if the swarm agent fails mid-run (network, server crash), the main agent
-        takes over the task itself instead of returning an error."""
+        takes over the task itself instead of returning an error.
+        depth = nesting level (1 = direct delegate from the main agent); N236."""
         def log(t):
             if blk is not None:
                 self.app.append(blk, "\n" + t)
         # skills hint + project context in one pure prompt builder (modules/ui/subagent.py)
         sysp = subagent_prompt(ag["model"], os.getcwd(), self.agents_md, self.agents_md_path)
         try:
-            return self._agent_loop(sysp, task, ag["url"], ag["model"], log, blk)
+            return self._agent_loop(sysp, task, ag["url"], ag["model"], log, blk,
+                                    tools=self.subagent_tools(depth))
         except Exception as e:
             if self.app.stop.is_set():  # user abort: no fallback, turn ends
                 raise
             return self.delegate_fallback(ag, task, e, blk)
 
-    def delegate_fallback(self, ag, task, err, blk=None):
+    def delegate_fallback(self, ag, task, err, blk=None, depth=1):
         """the swarm agent died mid-run - the main agent takes over the task itself
         (same loop, local model). An explicit user abort (stop set) is not a swarm failure."""
         if self.app.stop.is_set():
@@ -217,7 +239,8 @@ class Agent:
         self._deleg_fallbacks += 1  # quality signal (swarm agent died mid-run)
         log(f"swarm agent {ag['model']} failed ({type(err).__name__}: {err}) - taken over by main agent")
         sysp = subagent_prompt(self.app.model, os.getcwd(), self.agents_md, self.agents_md_path)
-        return self._agent_loop(sysp, task, self.base, self.app.model, log, blk)
+        return self._agent_loop(sysp, task, self.base, self.app.model, log, blk,
+                                tools=self.subagent_tools(depth))
 
     def consult(self, ag, question, blk=None):
         """Bot-to-bot consultation: the remote model may ask follow-up questions (up to 3),
@@ -390,7 +413,10 @@ class Agent:
             return err
         if self.swarm_up.get((ag["url"], ag["model"])) is False:
             return self._swarm_offline_err(ag)
-        return self.delegate(ag, a["task"], blk)
+        # N236: nested delegate - the running loop's depth decides the child's
+        # toolset (0 = main agent -> child depth 1)
+        self._deleg_sub += 1 if self._cur_depth > 0 else 0
+        return self.delegate(ag, a["task"], blk, depth=self._cur_depth + 1)
 
     def _tool_consult(self, a, blk):
         ag, err = swarm_find(a["model"], self.swarm, self.base, self.app.model)
