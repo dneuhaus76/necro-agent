@@ -6,6 +6,7 @@
 !_docs/
 _docs/*.lock
 !modules/
+!test/
 !emblem
 !.gitignore
 **/__pycache__/

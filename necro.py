@@ -287,11 +287,17 @@ PEER_TOOL = tool("peer", "Delegate a full agent turn to a sibling NECRO instance
                   instance="Sibling instance id (default: first available)")
 if REMOTE:  # peer-API / sibling instances are a remote feature - off by default
     TOOLS.append(PEER_TOOL)
+_peer_refresh_sig = None  # last built peer tool description (change guard, see peer_refresh)
 def peer_refresh():
     """Refresh the peer tool description with the current sibling instances (discovery files).
     Each instance shows its busy status (cached, 5 s TTL) - idle peers are
     preferred for routing (see Agent._tool_peer). Grandchildren (claimed
-    by my children) stay out of the list - parent-child routing only."""
+    by my children) stay out of the list - parent-child routing only.
+    Guard: peer_refresh() runs every agent step in remote mode - only rebuild
+    the description when the instance set / busy states actually changed.
+    Rebuilding = glob + per-peer HTTP health + string rebuild, all wasted work
+    when nothing moved."""
+    global _peer_refresh_sig
     ps = []
     try:
         from modules.io.api import peer_instances, peer_busy, OWN_ID, peer_excluded_ids
@@ -301,12 +307,19 @@ def peer_refresh():
     except Exception as e:
         print(f"necro: peer discovery failed: {type(e).__name__}: {e}", file=sys.stderr)
     def _line(p):
-        b = peer_busy(p)  # True/False/None (unknown)
+        b = peer_busy(p)  # True/False/None (unknown, 5 s TTL cache in api.py)
         state = "busy" if b else "idle" if b is False else "status unknown"
         return f"{p['id']} (pid {p['pid']}, {p['cwd']}, {state})"
-    PEER_TOOL["function"]["description"] = PEER_TOOL["function"]["description"].rsplit("Instances: ", 1)[0] + \
+    desc = PEER_TOOL["function"]["description"].rsplit("Instances: ", 1)[0] + \
         ("Instances: " + "; ".join(_line(p) for p in ps) if ps
          else "Instances: (none - no sibling NECRO running)")
+    # rebuild the description only when it actually changed (instance set or a
+    # busy-state flip) - peer_busy() itself is TTL-cached (5 s), so this guard
+    # mainly saves the string rebuild + dict write on every unchanged step
+    if desc == _peer_refresh_sig:
+        return
+    _peer_refresh_sig = desc
+    PEER_TOOL["function"]["description"] = desc
 def peer_status_loop(app, blk):
     """Delayed peer status for the Peer-API line (like the model probe in
     the header): first check after 3 s, then every 30 s; the line is green (EMBLEM)
@@ -668,6 +681,19 @@ class App(KeyHandler):
         if chat_id is not None:  # telegram: the bot is busy now (cleared with 'done' at turn end)
             self.tg.send(chat_id, "🕸 busy")
         threading.Thread(target=self.turn, args=() if chat_id is None else (chat_id,), daemon=True).start()
+    @staticmethod
+    def _is_turn_text(t):
+        """Does this text start a turn (increment self.turns)? Mirrors the command
+        dispatch in submit(): /help, /quit, /clear//new, /model, /cd are NOT turns;
+        prompt templates and plain text ARE turns (both go through _start_turn).
+        Note: submit() only treats '/model' or '/model <arg>' as a command -
+        '/modelFoo' falls through to _start_turn there, so this must NOT match
+        it either (a turn that is misclassified here skips the 5 s wait-ast)."""
+        if t in ("/help", "/quit", "/clear", "/new") \
+                or t == "/model" or t.startswith("/model ") \
+                or t.startswith("/cd "):
+            return False
+        return True
     def clear_session(self):
         """New session: reset blocks + context (shared by TUI /clear, TG /new, Ctrl-C)."""
         with self.lock:
@@ -866,11 +892,14 @@ class App(KeyHandler):
                         self._queued_block = None
                     threading.Thread(target=self.submit, args=(t,), daemon=True).start()
                     # wait until the new turn has actually started (turns incremented)
-                    # so the finally guard below can tell the two turns apart; a queued
-                    # command (/help, /clear, ...) starts no turn -> the wait times out
-                    deadline = time.monotonic() + 5
-                    while self.turns <= t_turns + 1 and time.monotonic() < deadline:
-                        time.sleep(0.01)
+                    # so the finally guard below can tell the two turns apart.
+                    # Only TURN commands increment turns - a queued command
+                    # (/help, /clear, ...) never does, so waiting for it would just
+                    # burn the full 5 s deadline for nothing: break immediately.
+                    if self._is_turn_text(t):
+                        deadline = time.monotonic() + 5
+                        while self.turns <= t_turns + 1 and time.monotonic() < deadline:
+                            time.sleep(0.01)
                     break  # the old turn is done - its finally must not clobber the new turn
                 if TURN_TIMEOUT and time.monotonic() - t0 > TURN_TIMEOUT:  # wall-clock safety break
                     raise TimeoutError(f"turn timeout after {TURN_TIMEOUT} s (NECRO_TURN_TIMEOUT)")
@@ -999,7 +1028,11 @@ def startup_info(app):
             app.add("error", f"Peer-API bind failed ({app.peer.bind_error}) - fallback to {app.peer.host}:{app.peer.port}")
         # neutral at startup; peer_status_loop turns it green while a peer is online
         peer_blk = app.add("info", f"Peer-API: {app.peer.host}:{app.peer.port} (id {app.peer.id}, {PEER_DIR / ('necro-' + app.peer.id + '.json')})", color=DARK)
-        threading.Thread(target=peer_status_loop, args=(app, peer_blk), daemon=True).start()
+        # start the status loop only ONCE - startup_info runs again on every
+        # /clear//new and would otherwise spawn a new endless 30 s thread each time
+        if not getattr(app, "_peer_status_started", False):
+            app._peer_status_started = True
+            threading.Thread(target=peer_status_loop, args=(app, peer_blk), daemon=True).start()
     if app.tg is not None:
         app.add("info", "Telegram: active (long polling, api.telegram.org)", color=TELEGRAM)  # necro_telegram
 def main():

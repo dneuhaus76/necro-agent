@@ -8,7 +8,7 @@ def subagent_prompt(model, cwd, agents_md=None, agents_md_path=None, skills_inde
     """System prompt for a delegated worker agent (delegate / delegate_fallback)."""
     p = (f"You are {model}, a worker agent in a terminal. "
          f"Working dir: {cwd}. Tools: bash, read_file, write_file, edit_file, grep, recall. "
-         "Be concise, verify results before claiming success.")
+         "No Overthinking. Decide early. Be concise, verify results before claiming success.")
     if skills_index and os.path.exists(skills_index):
         p += (f"\nSkills: read {skills_index} first and load only the skill that matches the "
               "task (read its SKILL.md, then follow it).")

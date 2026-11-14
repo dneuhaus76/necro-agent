@@ -89,12 +89,17 @@ def read_file(path, offset=1, limit=0):
         with p.open(errors="replace") as f:  # so a huge file (log dump, venv)
             t = f.read(CONTENT_CAP)  # is not fully loaded into memory
         if len(t) >= CONTENT_CAP:
-            i = t.rfind("\n")
-            if i > 0:
-                t, nxt = t[:i], t[:i].count("\n") + 2  # next FULL line after the cut
-            else:
-                nxt = 1  # no complete line in the first CONTENT_CAP chars
-            t += f"\n…[truncated, {p.stat().st_size} bytes total - continue with offset {nxt}]"
+            # only a file with MORE content than the cap is truncated: a file of
+            # exactly CONTENT_CAP chars would be reported truncated with
+            # 'continue with offset 1' - an endless re-read of the same content
+            total = p.stat().st_size
+            if total > len(t):
+                i = t.rfind("\n")
+                if i > 0:
+                    t, nxt = t[:i], t[:i].count("\n") + 2  # next FULL line after the cut
+                else:
+                    nxt = 1  # no complete line in the first CONTENT_CAP chars
+                t += f"\n…[truncated, {total} bytes total - continue with offset {nxt}]"
         return t
     t = p.read_text(errors="replace")
     lines = t.split("\n")

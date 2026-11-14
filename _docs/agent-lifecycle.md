@@ -85,7 +85,10 @@ character estimate):
   trimmed to 2000 chars to avoid context bloat.
 
 Both use `SUB_TOOLS` (tool list minus `delegate`/`consult`/`peer`) – this
-prevents recursion and 409 loops.
+prevents recursion and 409 loops. Peer turns are different: they use
+`peer_turn_tools(hops)` (see peer-mechanism.md, Recursion Guard), which keeps
+`delegate`/`consult` when `PEER_TURN_SUBAGENTS` is on and re-adds `peer` while
+`hops < PEER_MAX_HOPS`.
 
 ### Tool Dispatch
 

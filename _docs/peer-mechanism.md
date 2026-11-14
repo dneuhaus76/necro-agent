@@ -64,7 +64,7 @@ behind its running turn — still parent-child).
 
 ### Recursion Guard
 
-Peer turns use `SUB_TOOLS` — the full tool list **minus** `delegate`, `consult`, and `peer`. This prevents a delegated peer from recursively calling another peer, which would cause a `409` loop.
+Peer turns use `peer_turn_tools(hops)` — the full tool list **minus** `delegate`, `consult`, and `peer`, **plus** `peer` again while `hops < PEER_MAX_HOPS` (multi-hop chains, capped) and `delegate`/`consult` when `PEER_TURN_SUBAGENTS` is on (default). A peer can therefore delegate to swarm agents and (up to the hop cap) to further peers; unbounded recursion is prevented by the hop cap + chain budget, not by removing the tools.
 
 ### Result Extraction
 

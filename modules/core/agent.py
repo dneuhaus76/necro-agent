@@ -34,11 +34,12 @@ def _peer_inflight_slot(key):
     so dropping the dict entry is safe)."""
     with _PEER_INFLIGHT_GUARD:
         if len(_PEER_INFLIGHT) > 256:  # cap: drop finished (not locked) slots
-            for k in [k for k, s in _PEER_INFLIGHT.items() if not s["lock"].locked()]:
+            for k in [k for k, s in _PEER_INFLIGHT.items() if not s["running"]]:
                 del _PEER_INFLIGHT[k]
         s = _PEER_INFLIGHT.get(key)
         if s is None:
-            s = {"lock": threading.Lock(), "done": threading.Event(), "result": None}
+            s = {"cond": threading.Condition(), "running": False, "gen": 0,
+                 "result": None, "error": None}
             _PEER_INFLIGHT[key] = s
         return s
 
@@ -46,25 +47,40 @@ def _peer_inflight_slot(key):
 def _peer_call_dedup(key, fn):
     """Run fn() for key; if an identical call is already in flight, wait for it
     and return its result (or re-raise its exception) instead of firing a second
-    request."""
+    request.
+    gen = generation counter: the runner bumps it when it starts (under the
+    condition lock, together with running=True). A waiter captures gen at the
+    moment it sees running=True and only wakes when THAT run finished
+    (running back to False with the same gen). This closes the stale-result race:
+    a waiter can never observe a finished 'done' from a PREVIOUS run, because
+    running=True is committed atomically with the gen bump before any waiter can
+    read the slot."""
     slot = _peer_inflight_slot(key)
-    if not slot["lock"].acquire(blocking=False):  # an identical call owns the slot
-        slot["done"].wait()
-        if slot.get("error") is not None:
-            raise slot["error"]
-        return slot["result"]
-    slot["done"].clear()  # fresh run - a previous finished result is stale now
-    slot["error"] = None
+    with slot["cond"]:
+        if slot["running"]:  # an identical call is in flight - wait for it
+            gen = slot["gen"]
+            while slot["running"] and slot["gen"] == gen:
+                slot["cond"].wait(0.05)
+            if slot["error"] is not None:
+                raise slot["error"]
+            return slot["result"], False  # waiter: the runner's result, not ours
+        slot["running"] = True  # commit start atomically with the gen bump
+        slot["gen"] += 1
+        slot["error"] = None
+    # run fn() WITHOUT holding the lock so concurrent callers can wait on it
     try:
         res = fn()
-        slot["result"] = res
-        return res
     except Exception as e:
-        slot["error"] = e
+        with slot["cond"]:
+            slot["error"] = e
+            slot["running"] = False
+            slot["cond"].notify_all()
         raise
-    finally:
-        slot["done"].set()
-        slot["lock"].release()
+    with slot["cond"]:
+        slot["result"] = res
+        slot["running"] = False
+        slot["cond"].notify_all()
+    return res, True  # runner: fn() ran for THIS caller
 
 
 class Agent:
@@ -110,12 +126,12 @@ class Agent:
         # HTTP layer in modules/core/inference.py; here only the global values and
         # the abort tracking (app.conns)
         app = self.app
-        body["thinking"] = app.reasoning
+        b = base or self.base
+        body["thinking"] = inference.thinking_value(b, app.reasoning)
         # N238: reasoning off -> cap the output (best effort, server-specific)
         if not app.reasoning and self.max_output_tokens > 0:
             body.setdefault("max_tokens", self.max_output_tokens)
         body["model"] = model or app.model
-        b = base or self.base
         token = inference.token_for(b, self.auth)  # optional per-server access token
         return inference.open_conn(b, body, app.conns, timeout=self.step_timeout, token=token)
 
@@ -132,14 +148,19 @@ class Agent:
 
     def _retry(self, fn, what="API"):
         """exponential backoff (capped at RETRY_MAX_WAIT) on connection errors before
-        the first byte (server still loading, network hiccup); up to RETRY_ATTEMPTS
-        attempts (a fast start can outlive the old 3 s window). A user abort
+        the first byte (server still loading, network hiccup) AND on 5xx responses
+        (transient server fault - e.g. a llama.cpp worker under load); up to
+        RETRY_ATTEMPTS attempts (a fast start can outlive the old 3 s window).
+        4xx is a definitive rejection -> re-raise immediately. A user abort
         (stop set) re-raises immediately without retrying. The backoff sleep is
         interrupted by abort in 0.1 s slices."""
         app = self.app
         for attempt in range(RETRY_ATTEMPTS):
             try:
                 return fn()
+            except inference.HTTPError as e:
+                if getattr(e, "status", 0) < 500:
+                    raise  # 4xx - a definitive rejection, not a connection hiccup
             except Exception as e:
                 if app.stop.is_set() or attempt == RETRY_ATTEMPTS - 1:
                     raise
@@ -197,10 +218,10 @@ class Agent:
                     m["tool_calls"] = [{"id": c["id"], "type": "function", "function": {
                         "name": c["name"], "arguments": c["args"] or "{}"}} for c in calls]
                 msgs.append(m)
+                if not calls:
+                    return text or "(no output)"  # final text: _run_one appends it as tool result
                 if text:
                     log(text)
-                if not calls:
-                    return text or "(no output)"
                 for c in calls:
                     try:
                         a = json.loads(c["args"] or "{}")
@@ -231,11 +252,18 @@ class Agent:
         except Exception as e:
             if self.app.stop.is_set():  # user abort: no fallback, turn ends
                 raise
-            return self.delegate_fallback(ag, task, e, blk)
+            # N236: the fallback loop runs at the SAME nesting depth as the failed
+            # swarm loop - pass it explicitly so subagent_tools() applies the cap.
+            # (Without this, _cur_depth had already been decremented by the failed
+            # loop's finally, and the fallback would see the PARENT's depth - a
+            # nested delegate inside the fallback could re-fire at depth+1 and the
+            # subagent_max_depth cap would not be enforced on the fallback path.)
+            return self.delegate_fallback(ag, task, e, blk, depth=depth)
 
     def delegate_fallback(self, ag, task, err, blk=None, depth=1):
         """the swarm agent died mid-run - the main agent takes over the task itself
-        (same loop, local model). An explicit user abort (stop set) is not a swarm failure."""
+        (same loop, local model, same nesting depth). An explicit user abort
+        (stop set) is not a swarm failure."""
         if self.app.stop.is_set():
             raise RuntimeError("aborted")
         def log(t):
@@ -256,10 +284,10 @@ class Agent:
         remote = [{"role": "system", "content":
                    f"You are {ag['model']}, consulted by another agent (NECRO). You may ask follow-up questions "
                    "when you need more detail - prefix them with 'QUESTION:' (one at a time, max 3). When you have "
-                   "enough, give your final answer prefixed with 'ANSWER:'. Be concise and concrete."}]
+                   "enough, give your final answer prefixed with 'ANSWER:'. No Overthinking. Decide early. Be concise and concrete."}]
         local = [{"role": "system", "content":
                   "You are NECRO answering follow-up questions from a remote agent you are consulting. "
-                  "Answer precisely based on your conversation context. No tools needed."}]
+                  "No Overthinking. Decide early. Answer precisely based on your conversation context. No tools needed."}]
         local += [dict(m, content=m["content"][:CONSULT_TRIM] if m["role"] == "tool" and len(m.get("content") or "") > CONSULT_TRIM
                        else m["content"]) for m in self.app.messages[1:]]  # trim old tool results (context bloat)
         # consult runs INSIDE run_calls - the last message is the current assistant
@@ -306,8 +334,9 @@ class Agent:
             # decide on the REAL usage (scaled by the freed chars), not on the
             # rough char//3 estimate alone - it can sit far below the real usage and
             # skip the head-summary while the context is still over the threshold
-            if under_after_trim(used, est_before,
-                                len(json.dumps(m, ensure_ascii=False)) // 3, app.ctx):
+            # (json.dumps once - it is the expensive part on large contexts)
+            est_after = len(json.dumps(m, ensure_ascii=False)) // 3
+            if under_after_trim(used, est_before, est_after, app.ctx):
                 app.add("info", f"compacting context ({n} tool results trimmed) …")
                 return
         cut = max(1, len(m) - 6)
@@ -477,9 +506,12 @@ class Agent:
         task = f"You are sibling of [{OWN_ID}] – don't peer back, I'm waiting for your final answer.\n\n{a['task']}"
         key = (p["id"], hashlib.sha1(task.encode()).hexdigest())
         try:
-            return _peer_call_dedup(key, lambda: peer_prompt(p, task, hops=hops, budget_left=budget))
+            res, is_runner = _peer_call_dedup(key, lambda: peer_prompt(p, task, hops=hops, budget_left=budget))
+            return res
         finally:
-            if parent:
+            # release only when THIS call ran the turn: a dedup waiter must not
+            # release the claim while the runner's turn is still in flight
+            if parent and is_runner:
                 peer_claim(parent, p["id"], "release")
 
     def _tool_read(self, a, blk):
