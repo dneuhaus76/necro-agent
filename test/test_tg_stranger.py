@@ -167,3 +167,31 @@ def test_help_in_tab_completion():
     app.key("/h")
     app.key("\t")
     assert app.buf == "/help " and app.menu is None  # single candidate + space
+
+
+# ---------------------------------------------------------------------------
+# N239: removed TUI keys (^a/^e/^w/^k/^u + F12 mouse) no longer act
+# ---------------------------------------------------------------------------
+def test_removed_cursor_keys_no_longer_act():
+    app = _app()
+    for c in "abcd":
+        app.key(c)
+    app.key("\x01")  # ^a was: cursor to start
+    assert app.cur == 4  # now a no-op (control char ignored), not 0
+    app.key("\x05")  # ^e was: cursor to end
+    assert app.cur == 4  # still 4 (no-op), not len(buf)
+
+
+def test_removed_cut_keys_no_longer_act():
+    app = _app()
+    for c in "hello world":
+        app.key(c)
+    app.key("\x0b")  # ^k was: cut to end
+    assert app.buf == "hello world"  # unchanged
+    app.key("\x15")  # ^u was: cut to start
+    assert app.buf == "hello world"  # unchanged
+
+
+def test_toggle_mouse_removed():
+    import necro
+    assert not hasattr(necro.App, "toggle_mouse")  # F12 mouse mode gone

@@ -102,9 +102,8 @@ TG_COMMANDS = (
 # the TUI key + command reference (shown by /help in the prompt)
 TUI_HELP = (
     "Keys:\n"
-    "  ^t thinking · ^o tools · ^x edits · F12 mouse (wheel / select+copy)\n"
-    "  ↑/↓ history · PgUp/PgDn/wheel scroll · Alt+Enter newline\n"
-    "  ^a/^e line start/end · ^w word back · ^k cut to end · ^u cut to start\n"
+    "  ^t thinking · ^o tools · ^x edits\n"
+    "  ↑/↓ history · PgUp/PgDn scroll · Alt+Enter newline\n"
     "  TAB complete (/commands) · Esc abort / close menu · ^c clear (idle) / abort (busy)\n"
     "Commands:\n"
     "  /help         - this reference\n"
@@ -345,7 +344,7 @@ class Block:
         self.kind, self.text, self.key, self.lines = kind, text, None, []
         self.color = color  # optional SGR base for info/error blocks (default: RED/DARK)
         self.live = False  # output already streamed into this block (bash) - turn() must not append res again
-from modules.ui.keys import KeyHandler, MOUSE_ON, MOUSE_OFF  # key handling (mixin)
+from modules.ui.keys import KeyHandler  # key handling (mixin)
 
 
 class App(KeyHandler):
@@ -356,7 +355,6 @@ class App(KeyHandler):
         self.scroll, self.last_tot = 0, 0
         # cfg 'show_thinking'/'show_tools'/'show_edits' set the startup default for the ^t/^o/^x toggles
         self.think = bool(CFG.get("show_thinking", True))
-        self.mouse = True  # F12 toggles mouse mode (off = terminal-native select/copy)
         self.busy, self.quit, self.dirty = False, False, True
         self.step = 0  # current agent step of the running turn (shown in the header, right)
         self.turns = 0  # turns since session start / /clear (per-session cap)
@@ -1070,11 +1068,9 @@ def main():
     signal.signal(signal.SIGWINCH, lambda *_: setattr(app, "dirty", True))
     try:
         tty.setraw(fd)
-        # SGR mouse everywhere (also inside tmux) - the wheel scrolls the
-        # in-app content area instead of the terminal/tmux scrollback ("prompt
-        # history"). ?1000 base mode + ?1006 encoding (see MOUSE_ON).
-        # underline cursor (DECSCUSR 2) instead of the terminal default block
-        os.write(1, b"\x1b[?1049h\x1b[?2004h" + CURSOR_UNDERLINE + MOUSE_ON)
+        # alt screen + bracketed paste + underline cursor (DECSCUSR 2) instead of
+        # the terminal default block
+        os.write(1, b"\x1b[?1049h\x1b[?2004h" + CURSOR_UNDERLINE)
         while not app.quit:
             # a pending lone ESC must not wait out the full 250 ms select timeout
             if select.select([fd], [], [], 0.01 if app.rx == "\x1b" else 0.25)[0]:
@@ -1104,7 +1100,7 @@ def main():
         if app.peer is not None:
             app.peer.close()
         try:
-            os.write(1, b"\x1b[?2004l" + MOUSE_OFF + b"\x1b[?1049l" + CURSOR_DEFAULT + b"\x1b[?25h")
+            os.write(1, b"\x1b[?2004l" + b"\x1b[?1049l" + CURSOR_DEFAULT + b"\x1b[?25h")
         except OSError:
             pass  # dead terminal (EPIPE): nothing to restore anyway
         termios.tcsetattr(fd, termios.TCSADRAIN, old)

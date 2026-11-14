@@ -196,7 +196,7 @@ Deeper dives live in `_docs/`:
 | [`agent-lifecycle.md`](_docs/agent-lifecycle.md) | The agent loop: turns, steps, tool execution, sub-agents |
 | [`peer-mechanism.md`](_docs/peer-mechanism.md) | How sibling instances discover each other and delegate turns |
 | [`data-model.md`](_docs/data-model.md) | Session DB (SQLite) schema and pruning |
-| [`tui-rendering.md`](_docs/tui-rendering.md) | Terminal UI: rendering, colors, keys, mouse |
+| [`tui-rendering.md`](_docs/tui-rendering.md) | Terminal UI: rendering, colors, keys |
 | [`security.md`](_docs/security.md) | Guardrails for unattended operation |
 
 
