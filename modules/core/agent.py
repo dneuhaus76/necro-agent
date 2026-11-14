@@ -197,16 +197,21 @@ class Agent:
             except inference.HTTPError as e:
                 if getattr(e, "status", 0) < 500:
                     raise  # 4xx - a definitive rejection, not a connection hiccup
+                err = e  # 5xx: transient, falls through to the shared backoff below
             except Exception as e:
-                if app.stop.is_set() or attempt == RETRY_ATTEMPTS - 1:
-                    raise
-                wait = min(2 ** attempt, RETRY_MAX_WAIT)
-                app.add("info", f"{what}: {type(e).__name__} - Retry in {wait} s (Versuch {attempt + 1}/{RETRY_ATTEMPTS}) …")
-                t0 = time.time()
-                while time.time() - t0 < wait:
-                    if app.stop.is_set():
-                        raise RuntimeError("aborted")
-                    time.sleep(0.1)
+                err = e
+            # one retry path for everything transient - a 5xx used to skip it
+            # and the loop then fell out with a silent None after the last attempt
+            if attempt == RETRY_ATTEMPTS - 1 or app.stop.is_set():
+                raise err  # the real cause, never None
+            wait = min(2 ** attempt, RETRY_MAX_WAIT)
+            app.add("info", f"{what}: {type(err).__name__} - Retry in {wait} s (Versuch {attempt + 1}/{RETRY_ATTEMPTS}) …")
+            t0 = time.time()
+            while time.time() - t0 < wait:
+                if app.stop.is_set():
+                    raise RuntimeError("aborted") from err
+                time.sleep(0.1)
+        raise RuntimeError(f"{what}: retry loop exhausted without a result")  # RETRY_ATTEMPTS <= 0 guard
 
     def complete(self, msgs, base=None, model=None):
         """Non-streaming completion; returns the reply text. A malformed body (no

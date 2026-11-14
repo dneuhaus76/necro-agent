@@ -20,6 +20,9 @@ KNOWN = {
     "peer_turn_timeout": int,  # max wall time of a peer turn in seconds
     "peer_max_hops": int,  # max peer hops in one chain (1 = no multi-hop)
     "peer_turn_subagents": bool,  # delegate/consult inside peer turns
+    "subagent_delegate": bool,  # delegate inside sub-agents (recursion toggle)
+    "subagent_max_depth": int,  # max nesting depth of a delegate chain
+    "max_output_tokens": int,  # output-token cap when reasoning is off (0 = off)
     "step_timeout": int,  # per-step socket timeout in seconds
     "turn_timeout": int,  # wall-clock timeout per turn in seconds
     "max_turns": int,     # max turns per session, self-loop guard

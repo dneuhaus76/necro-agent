@@ -402,6 +402,8 @@ class App(KeyHandler, TurnMixin, ViewMixin):
         """Mirror the active context (all messages except system) into the turns table
         and refresh the cached context-size estimate (draw() must stay allocation-free)."""
         with self.lock:
+            if self.sessions.closed:  # shutdown: a straggler thread must not raise
+                return
             self.sessions.sync(self.messages)
             try:
                 self.ctx_est = len(json.dumps(self.messages, ensure_ascii=False)) // 3
@@ -474,6 +476,10 @@ class App(KeyHandler, TurnMixin, ViewMixin):
             self.blocks.clear()
         self.messages, self.scroll, self.ctx_used, self.turns = self.messages[:1], 0, 0, 0
         self.db_sync()
+        try:
+            self.sessions.prune()  # retention for long runners (open-time prune never repeats)
+        except Exception:
+            pass  # a pruning failure must not break /clear
         startup_info(self)  # main info (emblem + status lines) like at startup
     def submit(self, t=None):
         # t: explicit text (queued prompt after a turn) - the input line was
@@ -727,6 +733,7 @@ def main():
         app.tg_run_summary()  # run summary (status + VERDICT) to telegram
         if app.peer is not None:
             app.peer.close()
+        app.sessions.close()  # checkpoint the WAL, release the sqlite handle
         try:
             os.write(1, b"\x1b[?2004l" + b"\x1b[?1049l" + CURSOR_DEFAULT + b"\x1b[?25h")
         except OSError:
