@@ -3,7 +3,7 @@
 import codecs, hashlib, json, os, select, shutil, signal, socket, subprocess
 import bisect, sys, termios, threading, time, tty
 from pathlib import Path
-VERSION = "0.1.036"  # format: MAJOR.MINOR.PATCH (PATCH 3-stellig, 0-gepaddet)
+VERSION = "0.1.037"  # format: MAJOR.MINOR.PATCH (PATCH 3-stellig, 0-gepaddet)
 def load_cfg():
     """necro.cfg (JSON) from cwd, then from the script dir; env vars take precedence."""
     for d in (Path.cwd(), Path(__file__).resolve().parent):
@@ -646,6 +646,13 @@ def startup_info(app):
             threading.Thread(target=peer_status_loop, args=(app, peer_blk), daemon=True).start()
     if app.tg is not None:
         app.add("info", "Telegram: active (long polling, api.telegram.org)", color=TELEGRAM)  # necro_telegram
+def poll_timeout(app):
+    """select slice of the main loop. A busy turn must see keys within 50 ms so an
+    abort reacts at once (the turn itself runs in a thread); idle can wait 250 ms.
+    A pending lone ESC must not wait out the full slice at all."""
+    if app.rx == "\x1b":
+        return 0.01
+    return 0.05 if app.busy else 0.25
 def main():
     # --telegram enables the Telegram client (default: off); token from NECRO_TELEGRAM_TOKEN or cfg 'telegram_token'
     tg_enabled = "--telegram" in sys.argv[1:] or os.environ.get("NECRO_TELEGRAM") == "1"
@@ -685,8 +692,7 @@ def main():
         # the terminal default block
         os.write(1, b"\x1b[?1049h\x1b[?2004h" + CURSOR_UNDERLINE)
         while not app.quit:
-            # a pending lone ESC must not wait out the full 250 ms select timeout
-            if select.select([fd], [], [], 0.01 if app.rx == "\x1b" else 0.25)[0]:
+            if select.select([fd], [], [], poll_timeout(app))[0]:
                 data = os.read(fd, 4096)
                 if not data:
                     break

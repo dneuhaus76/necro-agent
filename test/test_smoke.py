@@ -294,7 +294,7 @@ def test_agent_stream_and_complete():
     srv = ThreadingHTTPServer(("127.0.0.1", 0), _MockHandler)
     host, port = srv.server_address
     base_url = f"http://{host}:{port}"
-    srv_thread = threading.Thread(target=srv.serve_forever, daemon=True)
+    srv_thread = threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
     srv_thread.start()
 
     try:

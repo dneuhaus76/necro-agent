@@ -437,7 +437,7 @@ class Agent:
         return "\n".join(hits) or "no matches in past sessions"
 
     def _tool_grep(self, a, blk):
-        return tools.run_grep(a["pattern"], a.get("path") or ".")
+        return tools.run_grep(a["pattern"], a.get("path") or ".", self.app.stop)
 
     def _swarm_offline_err(self, ag):
         """pre-flight: the background check marked this agent offline - fail fast
@@ -519,10 +519,10 @@ class Agent:
                 peer_claim(parent, p["id"], "release")
 
     def _tool_read(self, a, blk):
-        return tools.read_file(a["path"], a.get("offset"), a.get("limit"))
+        return tools.read_file(a["path"], a.get("offset"), a.get("limit"), self.app.stop)
 
     def _tool_write(self, a, blk):
-        return tools.write_file(a["path"], a["content"])
+        return tools.write_file(a["path"], a["content"], self.app.stop)
 
     def _tool_edit(self, a, blk):
         return tools.edit_file(a["path"], a.get("old"), a.get("new"))
