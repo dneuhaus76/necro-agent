@@ -114,7 +114,9 @@ class KeyHandler:
         d, name = os.path.split(word)
         d = d or "."
         try:
-            entries = [e for e in os.listdir(d) if not e.startswith(".")]
+            # .lock files are 0-byte flock artifacts (file_lock), not real user
+            # files - exclude them so TAB completes to the data file, not the lock.
+            entries = [e for e in os.listdir(d) if not e.startswith(".") and not e.endswith(".lock")]
         except OSError:
             return  # unreadable dir: leave the word alone
         cands = [e for e in entries if e.startswith(name)]
