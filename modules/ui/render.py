@@ -175,6 +175,8 @@ def diff_view(src, old, new):
             out += [f"+ {n + (j - j1):<5} {b[j]}" for j in range(j1, j2)]
             n += i2 - i1
     return "\n".join(out)
+HEAD_EMOJI = {1: "\U0001F4CC ", 2: "\U0001F538 "}  # only top levels: a marker on every heading would be noise
+TASK = {" ": "\u2610", "x": "\u2611"}  # "- [ ]" / "- [x]" checkboxes; a checklist marker is a symbol, not emoji
 def md_lines(text, width, base):
     out, code, rows, i = [], False, text.split("\n"), 0
     while i < len(rows):
@@ -188,12 +190,17 @@ def md_lines(text, width, base):
             for ch in chunks(ln, width - 2):
                 out.append(emit([("  " + ch + " " * (width - 2 - sw(ch)), "c")], base))
         elif (m := re.match(r"\s{0,3}(#{1,6})\s+(.*)", ln)):
-            out += [emit(l, base) for l in wrap_segs(inline(m[2], "bu" if len(m[1]) < 3 else "b"), width)]
+            pre = HEAD_EMOJI.get(len(m[1]), "")  # keeps the level signal on continuation lines
+            for k, l in enumerate(wrap_segs(inline(m[2], "bu" if len(m[1]) < 3 else "b"), width - sw(pre))):
+                out.append(emit(l, base, pre if k == 0 else " " * sw(pre)))
         elif re.fullmatch(r"\s*([-*_])\1{2,}\s*", ln):
             out.append(emit([("─" * width, "")], DARK))
         elif (m := re.match(r"(\s*)([-*+]|\d+[.)])\s+(.*)", ln)):
-            pre = " " * len(m[1]) + ("•" if m[2] in "-*+" else m[2]) + " "
-            for k, l in enumerate(wrap_segs(inline(m[3]), width - sw(pre))):
+            mark, body = None, m[3]
+            if (t := re.match(r"\[([ xX])\]\s+(.*)", body) if m[2] in "-*+" else None):
+                mark, body = TASK[t[1].lower()], t[2]  # task list: checkbox replaces the bullet
+            pre = " " * len(m[1]) + (mark or ("•" if m[2] in "-*+" else m[2])) + " "
+            for k, l in enumerate(wrap_segs(inline(body), width - sw(pre))):
                 out.append(emit(l, base, pre if k == 0 else " " * sw(pre)))
         elif (m := re.match(r">\s?(.*)", ln)):
             out += [emit(l, base, "│ ") for l in wrap_segs(inline(m[1], "i"), width - 2)]
