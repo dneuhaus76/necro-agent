@@ -16,6 +16,8 @@ Structure: `modules/core/` (pure logic), `modules/ui/` (rendering/sub-agent), `m
 | core.probe | Inference server probe (model info, thinking detection) | `info_text, resolve, detect_thinking, fetch_model_info, default_info` | urllib.parse, concurrent.futures |
 | core.sessiondb | SQLite session DB (WAL mode, 7-day pruning) | `SessionDB` | none |
 | core.templates | Prompt template expansion (/review, /test, /plan) | `expand` | none |
+| core.block | TUI log block (one user/agent/think/tool/info entry), state only | `Block` | none |
+| core.turn | Agent turn execution (one turn = stream -> tool calls -> results), step/turn guard rails, turn trace; runs in its own thread | `TurnMixin` (mixin for App), `configure(**kw)` (values injected by necro.py) | core.inference (via app.agent), io.tools |
 | core.agent | Agent loop (inference + tool execution): stream/complete/retry, sub-agent loop (delegate/consult), compact, tool dispatch | `Agent(app, base, step_timeout, tools, sub_tools, swarm, swarm_up, agents_md, agents_md_path)` | core.inference, io.tools, io.swarm, ui.subagent |
 
 ## ui/ (rendering + sub-agent prompt)
@@ -24,6 +26,7 @@ Structure: `modules/core/` (pure logic), `modules/ui/` (rendering/sub-agent), `m
 |--------|---------|------------|--------------|
 | ui.render | Text/Markdown rendering, SGR color codes, word wrap | `cw, sw, clean, chunks, fit, sgr, emit, inline, wrap_segs, diff_view, md_lines, menu_line, set_palette, fg, bg, CHOCOLATE, GREY, DARK, RED, TELEGRAM, EMBLEM` | core.palette |
 | ui.subagent | Sub-agent prompt and live progress | `subagent_prompt, progress_head` | none |
+| ui.view | TUI view: block rendering, screen drawing, input wrapping, incremental-draw cache | `ViewMixin` (mixin for App), `configure(**kw)`, `git_branch` | ui.render |
 | ui.keys | Key handling: key dispatch, TAB completion, history navigation, CSI sequences, mouse mode, raw input feed | `KeyHandler` (mixin for App), `MOUSE_ON`, `MOUSE_OFF` | none (stdlib) |
 
 ## io/ (outside world: network, shell, messaging)
