@@ -51,14 +51,23 @@ class ViewMixin:
             if self.think:
                 for ln in t.strip("\n").split("\n"):
                     L += [emit(l, DARK, "┊ ") for l in wrap_segs([(ln, "i")], w - 2)]
+        elif k == "recall":
+            # recall renders like the thinking line (gutter + italic) and follows the
+            # ^t toggle: it is context lookup, not a tool action the user must audit.
+            head, *body = t.rstrip().split("\n")
+            q = (head.split(None, 1) + [""])[1].strip()  # "recall  <query>" -> query
+            hits = [ln for ln in body if ln.strip()]
+            n_hits = 0 if hits and hits[0].startswith("no matches") else len(hits)
+            label = f"{TOOL_EMOJI['thinking']} recall {q} · {n_hits} hit{'s' if n_hits != 1 else ''}"
+            L = [emit([(label + ("" if self.think else " (Ctrl-t to show)"), "i")], DARK)]
+            if self.think:
+                for ln in body:
+                    L += [emit(l, DARK, "┊ ") for l in wrap_segs([(ln, "i")], w - 2)]
         elif k == "tool":
             head, *body = t.rstrip().split("\n")
             sym = TOOL_EMOJI.get((head.split() or ["?"])[0], SYM_TOOL)  # cfg 'tool_emoji' overrides
             is_edit = head.startswith("edit_file")
-            is_recall = head.startswith("recall")
-            # recall: compact italic head with the query (verbose results stay out of
-            # the way); the body follows the ^o tools toggle like every other tool
-            head_segs = [("recall " + head.split(None, 1)[1].strip() + "…", "i")] if is_recall and len(head.split(None, 1)) > 1 else [(head, "b")]
+            head_segs = [(head, "b")]
             # swarm/peer tools are highlighted in necro green (EMBLEM) instead of dark
             head_color = EMBLEM if (head.split() or ["?"])[0] in ("consult", "peer", "delegate") else DARK
             # a hidden body keeps the head visible with a toggle hint (like the think line)
@@ -85,7 +94,7 @@ class ViewMixin:
         with self.lock:
             for b in self.blocks:
                 bl = self.render(b, w)
-                if b.kind in ("user", "agent", "think", "tool") and L and L[-1] != "":
+                if b.kind in ("user", "agent", "think", "tool", "recall") and L and L[-1] != "":
                     L.append("")
                 L += bl
         return L

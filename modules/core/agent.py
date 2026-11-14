@@ -585,6 +585,12 @@ class Agent:
             return f"error: {type(e).__name__}: {e}"
 
     @staticmethod
+    def _kind(c):
+        """Block kind of a tool call. recall gets its own kind so the UI can render it
+        like the thinking line (gutter, italic, ^t toggle) instead of a generic tool."""
+        return "recall" if c["name"] == "recall" else "tool"
+
+    @staticmethod
     def _brief(c):
         """One-line preview of a tool call for the tool block head."""
         try:
@@ -597,7 +603,7 @@ class Agent:
         """Execute one tool call: tool block, live streaming (bash), truncation.
         Returns (call, result, ms) - per-tool duration for the trace breakdown."""
         if blk is None:
-            blk = self.app.add("tool", f"{c['name']}  {self._brief(c)}")
+            blk = self.app.add(self._kind(c), f"{c['name']}  {self._brief(c)}")
         t0 = time.monotonic()
         res = self.run_tool(c, blk)
         ms = int((time.monotonic() - t0) * 1000)
@@ -617,7 +623,7 @@ class Agent:
             return [self._run_one(c) for c in calls]
         # blocks are created first (in call order) so the UI shows them in order;
         # only the tool execution itself runs in parallel
-        blks = [self.app.add("tool", f"{c['name']}  {self._brief(c)}") for c in calls]
+        blks = [self.app.add(self._kind(c), f"{c['name']}  {self._brief(c)}") for c in calls]
         # more parallelism when (good) swarm models are online
         with ThreadPoolExecutor(max_workers=swarm_workers(self.swarm_up, self.swarm)) as ex:
             return list(ex.map(lambda p: self._run_one(p[0], p[1]), zip(calls, blks)))
