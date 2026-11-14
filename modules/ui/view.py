@@ -5,7 +5,8 @@ the values necro.py owns are injected once via configure() (SSOT stays there).""
 import bisect, os, shutil, subprocess, time
 from modules.ui import render as _render
 from modules.ui.render import (CHOCOLATE, GREY, DARK, RED, TELEGRAM, EMBLEM,
-                               cw, sw, clean, chunks, fit, emit, wrap_segs, md_lines, menu_line)
+                               cw, sw, clean, chunks, fit, emit, wrap_segs, md_lines, menu_line,
+                               is_err)
 
 def configure(**kw):
     """Bind the config values necro.py owns (version, base url, swarm lists, symbols, step cap)."""
@@ -70,21 +71,28 @@ class ViewMixin:
             head_segs = [(head, "b")]
             # swarm/peer tools are highlighted in necro green (EMBLEM) instead of dark
             head_color = EMBLEM if (head.split() or ["?"])[0] in ("consult", "peer", "delegate") else DARK
+            # an error result (convention: it starts with "error:") is painted red
+            err = bool(body) and is_err(body[0])
+            shown = self.show_edits if is_edit else self.show_tools
             # a hidden body keeps the head visible with a toggle hint (like the think line)
-            if body and not (self.show_edits if is_edit else self.show_tools):
+            if body and not shown:
                 head_segs.append((" (Ctrl-x to show)" if is_edit else " (Ctrl-o to show)", "i"))
+                if err:  # signal the failure even while the body is collapsed
+                    head_segs.append((" · error", "ie"))
             for j, l in enumerate(wrap_segs(head_segs, w - 2)):
                 L.append(emit(l, head_color, (sym + " ") if j == 0 else " " * sw(sym)))
-            if (self.show_edits if is_edit else self.show_tools) and body:
+            if shown and body:
                 for ln in body:
-                    st = ("o" if ln.startswith("-") else "g" if ln.startswith("+") else "") if is_edit else ""
+                    st = "e" if err else (("o" if ln.startswith("-") else "g" if ln.startswith("+") else "")
+                                          if is_edit else "")
                     # the edit diff is flush left (aligned with the head line);
                     # other tool bodies keep the 2-space indent
                     pre, bw = ("", w) if is_edit else ("  ", w - 2)
                     # edit lines are coloured over the full line width (padded with styled spaces)
                     L += [emit([(c + " " * max(0, bw - sw(c)), st)], DARK, pre) for c in chunks(ln, bw)]
         else:  # info / error
-            base = b.color or (RED if k == "error" else DARK)  # per-block color override
+            # per-block color override; errors ("error: ..." convention) are always red
+            base = b.color or (RED if k == "error" or is_err(t) else DARK)
             for ln in t.split("\n"):
                 L += [emit(l, base) for l in wrap_segs([(ln, "")], w)]
         b.key, b.lines = key, L

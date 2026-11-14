@@ -84,7 +84,13 @@ def sgr(base, st):
     s += _CODE * ("c" in st)
     s += _EDIT_OLD * ("o" in st)  # faded dark orange (edit - lines)
     s += _EDIT_NEW * ("g" in st)  # faded dark green (edit + lines)
+    s += (";" + fg("red")) * ("e" in st)  # error text overrides the block base color
     return s + "m"
+ERR_PREFIX = "error:"
+def is_err(text):
+    """True when a tool result / system message is an error (convention: it starts
+    with 'error:' - see core.agent.run_tool). Used to paint errors in red."""
+    return isinstance(text, str) and text.lstrip().lower().startswith(ERR_PREFIX)
 def emit(segs, base, pre=""):
     return pre + "".join(sgr(base, st) + t for t, st in segs if t) + "\x1b[0m"
 INL = re.compile(r"`[^`]+`|\*\*[^*]+\*\*|\*[^*\s][^*]*\*")
