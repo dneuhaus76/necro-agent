@@ -179,6 +179,17 @@ def test_edit_diff_flush_left():
     assert app.render(necro.Block("tool", "bash\nhello"), 80)[1].startswith("  ")
 
 
+def test_diff_view_sequential_plus_numbers():
+    """N240: + lines (insert/replace) are numbered sequentially, not all the same."""
+    from modules.ui.render import diff_view
+    def _plus(out):
+        return [int(ln.split("     ")[0].split("+ ")[1]) for ln in out.split("\n") if ln.startswith("+")]
+    # replace: 3 new lines must get 2,3,4 (not 2,2,2)
+    assert _plus(diff_view("l1\nl2\nl3\nl4\nl5\n", "l2\nl3", "X\nY\nZ")) == [2, 3, 4]
+    # a larger replace: new lines stay sequential (2..6), not all the same
+    assert _plus(diff_view("l1\nl2\nl3\n", "l1", "l1\nNEW1\nNEW2\nl2\nl3\n")) == [2, 3, 4, 5, 6]
+
+
 # ---------------------------------------------------------------------------
 # 3. context.trim_tool_results
 # ---------------------------------------------------------------------------

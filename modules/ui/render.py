@@ -162,10 +162,11 @@ def diff_view(src, old, new):
             out += [f"- {n + i:<5} {a[i]}" for i in range(i1, i2)]
             n += i2 - i1
         elif tag == "insert":
-            out += [f"+ {n:<5} {b[j]}" for j in range(j1, j2)]
-        else:  # replace: + lines carry the number of the replaced line
+            # new lines land at the anchor position: number them sequentially
+            out += [f"+ {n + (j - j1):<5} {b[j]}" for j in range(j1, j2)]
+        else:  # replace: + lines carry the number of the replaced line (sequential)
             out += [f"- {n + i:<5} {a[i]}" for i in range(i1, i2)]
-            out += [f"+ {n:<5} {b[j]}" for j in range(j1, j2)]
+            out += [f"+ {n + (j - j1):<5} {b[j]}" for j in range(j1, j2)]
             n += i2 - i1
     return "\n".join(out)
 def md_lines(text, width, base):
