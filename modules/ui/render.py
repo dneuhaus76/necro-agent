@@ -267,9 +267,10 @@ def md_lines(text, width, base):
                 out.append(emit([("  " + ch + " " * (width - 2 - sw(ch)), "c")], base))
         elif (m := re.match(r"\s{0,3}(#{1,6})\s+(.*)", ln)):
             # no emoji marker: a diamond in front of a headline reads like a list
-            # bullet. The level lives in the style - h1 bold+underlined, deeper bold only.
+            # bullet. The level lives in the style (h1 bold+underlined, deeper bold),
+            # the accent in the user's chocolate color instead of the block grey.
             for l in wrap_segs(inline(m[2], "bu" if len(m[1]) == 1 else "b"), width):
-                out.append(emit(l, base))
+                out.append(emit(l, CHOCOLATE))
         elif re.fullmatch(r"\s*([-*_])\1{2,}\s*", ln):
             out.append(emit([("─" * width, "")], DARK))
         elif (m := re.match(r"(\s*)([-*+]|\d+[.)])\s+(.*)", ln)):

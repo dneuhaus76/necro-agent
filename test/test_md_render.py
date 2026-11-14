@@ -31,6 +31,13 @@ def test_headline_levels_get_bold_and_no_marker():
     assert PLAIN(out[2:3])[0] == "Drei" and ";1" in out[2]  # deeper levels: bold
 
 
+def test_headline_uses_the_chocolate_accent():
+    """The accent replaces the block grey: a headline must not inherit the base color."""
+    out = raw("# Titel\n\nText")
+    assert r.CHOCOLATE in out[0] and r.GREY not in out[0]
+    assert r.GREY in out[2]  # body text keeps the block color
+
+
 def test_long_headline_wraps_without_indent():
     lines = md("# Ein sehr langer Titel der ueber die Breite hinausgeht ja")
     assert len(lines) > 1
