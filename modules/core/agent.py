@@ -237,7 +237,8 @@ class Agent:
         calls = []
         for tc in m.get("tool_calls") or []:
             fn = tc.get("function") or {}
-            calls.append({"id": tc.get("id") or "", "name": fn.get("name") or "", "args": fn.get("arguments") or ""})
+            calls.append({"id": tc.get("id") or "", "name": fn.get("name") or "",
+                          "args": fn.get("arguments") or "", "extra": inference.call_extra(tc)})
         for n, c in enumerate(calls):
             c["id"] = c["id"] or f"call_{n}"  # deterministic fallback: stable across retries (F6)
         return m.get("content") or "", calls
@@ -257,11 +258,7 @@ class Agent:
                 if self.app.stop.is_set():
                     raise RuntimeError("aborted")
                 text, calls = self.complete_tools(msgs, base, model, tools)
-                m = {"role": "assistant", "content": text or None}
-                if calls:
-                    m["tool_calls"] = [{"id": c["id"], "type": "function", "function": {
-                        "name": c["name"], "arguments": c["args"] or "{}"}} for c in calls]
-                msgs.append(m)
+                msgs.append(inference.assistant_msg(text, calls))
                 if not calls:
                     return text or "(no output)"  # final text: _run_one appends it as tool result
                 if text:
@@ -443,11 +440,14 @@ class Agent:
                             break
                         piece, in_think = piece[i + len(tag):], not in_think
                     for tc in d.get("tool_calls") or []:
-                        c = calls.setdefault(tc.get("index", 0), {"id": "", "name": "", "args": ""})
+                        c = calls.setdefault(tc.get("index", 0),
+                                             {"id": "", "name": "", "args": "", "extra": {}})
                         fn = tc.get("function") or {}
                         c["id"] = tc.get("id") or c["id"]
                         c["name"] = fn.get("name") or c["name"]
                         c["args"] += fn.get("arguments") or ""
+                        # provider payload (Google thought_signature) must go back verbatim
+                        inference.merge_extra(c["extra"], inference.call_extra(tc))
         finally:
             self.done(conn)
         if app.stop.is_set():
