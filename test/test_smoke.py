@@ -190,6 +190,18 @@ def test_diff_view_sequential_plus_numbers():
     assert _plus(diff_view("l1\nl2\nl3\n", "l1", "l1\nNEW1\nNEW2\nl2\nl3\n")) == [2, 3, 4, 5, 6]
 
 
+def test_recall_head_shows_query():
+    """N243: the recall head is not a bare 'recall…' - the query is visible."""
+    import necro
+    app = necro.App.__new__(necro.App)
+    app.think, app.show_tools, app.show_edits = False, True, True
+    out = app.render(necro.Block("tool", "recall  deadlock fix"), 80)
+    from modules.ui.render import clean
+    head = clean(out[0])
+    assert "deadlock fix" in head  # the query is shown, not discarded
+    assert "recall" in head
+
+
 # ---------------------------------------------------------------------------
 # 3. context.trim_tool_results
 # ---------------------------------------------------------------------------

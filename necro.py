@@ -458,9 +458,9 @@ class App(KeyHandler):
             sym = TOOL_EMOJI.get((head.split() or ["?"])[0], SYM_TOOL)  # cfg 'tool_emoji' overrides
             is_edit = head.startswith("edit_file")
             is_recall = head.startswith("recall")
-            # recall: compact italic head "recall…" (verbose results stay out of the way);
-            # the body follows the ^o tools toggle like every other tool
-            head_segs = [("recall…", "i")] if is_recall else [(head, "b")]
+            # recall: compact italic head with the query (verbose results stay out of
+            # the way); the body follows the ^o tools toggle like every other tool
+            head_segs = [("recall " + head.split(None, 1)[1].strip() + "…", "i")] if is_recall and len(head.split(None, 1)) > 1 else [(head, "b")]
             # swarm/peer tools are highlighted in necro green (EMBLEM) instead of dark
             head_color = EMBLEM if (head.split() or ["?"])[0] in ("consult", "peer", "delegate") else DARK
             # a hidden body keeps the head visible with a toggle hint (like the think line)

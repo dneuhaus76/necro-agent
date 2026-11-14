@@ -545,7 +545,7 @@ class Agent:
         """One-line preview of a tool call for the tool block head."""
         try:
             a = json.loads(c["args"] or "{}")
-            return a.get("command") or a.get("path") or ""
+            return a.get("command") or a.get("path") or a.get("query") or ""
         except ValueError:
             return "?"
 
