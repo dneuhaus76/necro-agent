@@ -44,6 +44,41 @@ def _peer_inflight_slot(key):
         return s
 
 
+class ReplyError(RuntimeError):
+    """The inference server sent a body without a usable message (proxy error page,
+    truncated JSON, message: null). A precise string instead of a bare
+    KeyError/IndexError/AttributeError/TypeError from deep inside the parse."""
+
+
+def parse_reply(raw):
+    """Parse a non-streaming reply body and return choices[0].message (a dict).
+    Raises ReplyError with a specific reason instead of letting KeyError,
+    IndexError or AttributeError escape as an opaque traceback."""
+    try:
+        body = json.loads(raw)
+    except (ValueError, TypeError) as e:  # non-JSON (HTML error page) or no bytes at all
+        raise ReplyError(f"reply is not JSON ({type(e).__name__}: {e})") from e
+    choices = body.get("choices") if isinstance(body, dict) else None
+    if not isinstance(choices, list) or not choices:
+        raise ReplyError("reply has no 'choices' (server or proxy error)")
+    msg = choices[0].get("message") if isinstance(choices[0], dict) else None
+    if not isinstance(msg, dict):
+        raise ReplyError("reply has no 'choices[0].message' (server or proxy error)")
+    return msg
+
+
+def content_of(msg):
+    """Reply text of a message dict; '' for a missing/null content field (a
+    reasoning-only reply is legitimate), a joined string for the newer
+    list-of-parts form some OpenAI-compatible servers send."""
+    c = msg.get("content") if isinstance(msg, dict) else None
+    if isinstance(c, str):
+        return c
+    if isinstance(c, list):  # [{"type": "text", "text": "..."}] - keep the text parts only
+        return "".join(p.get("text") or "" for p in c if isinstance(p, dict) and p.get("type", "text") == "text")
+    return ""
+
+
 def _peer_call_dedup(key, fn):
     """Run fn() for key; if an identical call is already in flight, wait for it
     and return its result (or re-raise its exception) instead of firing a second
@@ -173,10 +208,13 @@ class Agent:
                     time.sleep(0.1)
 
     def complete(self, msgs, base=None, model=None):
+        """Non-streaming completion; returns the reply text. A malformed body (no
+        choices, message null) raises ReplyError instead of KeyError/AttributeError -
+        _retry turns that into one retry, run_tool into a precise error string."""
         def once():
             conn, r = self.request({"messages": msgs, "stream": False}, base, model)
             try:
-                return json.loads(r.read())["choices"][0]["message"].get("content") or ""
+                return content_of(parse_reply(r.read()))
             finally:
                 self.done(conn)
         return self._retry(once, "complete")
@@ -186,7 +224,7 @@ class Agent:
         def once():
             conn, r = self.request({"messages": msgs, "tools": tools or self.sub_tools, "stream": False}, base, model)
             try:
-                return json.loads(r.read())["choices"][0]["message"]
+                return parse_reply(r.read())
             finally:
                 self.done(conn)
         m = self._retry(once, "complete_tools")
@@ -306,12 +344,14 @@ class Agent:
                 raise RuntimeError("aborted")
             if blk is not None:  # live progress in the block header
                 self.app.set_head(blk, progress_head(ag["model"], round_ + 1, 4, 0, kind="consult"))
-            text = self.complete(remote, ag["url"], ag["model"])
+            text = self.complete(remote, ag["url"], ag["model"]) or ""
             log(f"[{ag['model']}] {text}")
+            if not text.strip():  # empty reply: an error, not a silent empty answer
+                raise ReplyError(f"consult: {ag['model']} returned an empty reply")
             qm = re.search(r"QUESTION:\s*(.+)", text)
             if not qm or round_ == 3:
                 return text
-            ans = self.complete(local + [{"role": "user", "content": f"Remote agent asks: {qm[1].strip()}\nAnswer briefly."}])
+            ans = self.complete(local + [{"role": "user", "content": f"Remote agent asks: {qm[1].strip()}\nAnswer briefly."}]) or ""
             log(f"[NECRO] {ans}")
             # trim at append time so the remote context stays bounded across rounds
             remote.append({"role": "assistant", "content": text[:CONSULT_TRIM]})

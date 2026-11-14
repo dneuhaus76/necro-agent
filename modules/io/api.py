@@ -211,7 +211,10 @@ def peer_prompt(inst, task, timeout=None, hops=1, budget_left=None):
             o = json.loads(r.read())
     except Exception as e:
         return f"error: {type(e).__name__}: {e}"
-    return f"[peer {inst['id']}] {o['result']} ({o['tool_calls']} tool calls)"
+    # a peer that answered with a malformed body must not surface as KeyError
+    if not isinstance(o, dict) or "result" not in o:
+        return f"error: peer {inst['id']} sent a malformed reply (no 'result' field)"
+    return f"[peer {inst['id']}] {o['result']} ({o.get('tool_calls', 0)} tool calls)"
 class PeerAPI:
     def __init__(self, app, host="127.0.0.1", port=0, turn_timeout=PEER_TURN_TIMEOUT):
         """host/port configurable: Docker needs 0.0.0.0 + a fixed, exposed port.
@@ -387,7 +390,7 @@ def _make_handler(api):
             # turn loop); decoupled from the tail-invariant (compact() keep-window)
             # and from CPython id()/GC semantics of a reverse-scan.
             last = getattr(app, "_last_reply", None)
-            text = last.get("content", "") if last and id(last) not in before else ""
+            text = (last.get("content") or "") if last and id(last) not in before else ""
             ntools = sum(1 for m in app.messages if m["role"] == "tool" and m.get("tool_call_id") not in before_tci)
             if text:
                 result = text

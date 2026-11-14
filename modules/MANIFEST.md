@@ -18,7 +18,7 @@ Structure: `modules/core/` (pure logic), `modules/ui/` (rendering/sub-agent), `m
 | core.templates | Prompt template expansion (/review, /test, /plan) | `expand` | none |
 | core.block | TUI log block (one user/agent/think/tool/info entry), state only | `Block` | none |
 | core.turn | Agent turn execution (one turn = stream -> tool calls -> results), step/turn guard rails, turn trace; runs in its own thread | `TurnMixin` (mixin for App), `configure(**kw)` (values injected by necro.py) | core.inference (via app.agent), io.tools |
-| core.agent | Agent loop (inference + tool execution): stream/complete/retry, sub-agent loop (delegate/consult), compact, tool dispatch | `Agent(app, base, step_timeout, tools, sub_tools, swarm, swarm_up, agents_md, agents_md_path)` | core.inference, io.tools, io.swarm, ui.subagent |
+| core.agent | Agent loop (inference + tool execution): stream/complete/retry, sub-agent loop (delegate/consult), compact, tool dispatch | `Agent(app, base, step_timeout, tools, sub_tools, swarm, swarm_up, agents_md, agents_md_path)`, `ReplyError`, `parse_reply(raw)`, `content_of(msg)` (malformed-reply guards) | core.inference, io.tools, io.swarm, ui.subagent |
 
 ## ui/ (rendering + sub-agent prompt)
 
