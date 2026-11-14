@@ -33,7 +33,7 @@ Structure: `modules/core/` (pure logic), `modules/ui/` (rendering/sub-agent), `m
 
 | Module | Purpose | Public API | Dependencies |
 |--------|---------|------------|--------------|
-| io.api | Peer discovery (HTTP, sibling instances), multi-hop chain state (hops/budget in queue + worker), parent-child claims (N226) | `local_ip, peer_instances, peer_health, peer_busy, peer_prompt, peer_claim, peer_excluded_ids, PeerAPI, OWN_ID` | http.server, pathlib |
+| io.api | Peer discovery (HTTP, sibling instances; the discovery file publishes id/host/ip/port/token/model/url), multi-hop chain state (hops/budget in queue + worker), parent-child claims (N226) | `local_ip, peer_instances, peer_health, peer_busy, peer_prompt, peer_claim, peer_excluded_ids, PeerAPI(..., model, url)` + `announce(model, url)` (rewrites the discovery file, e.g. after /model), `OWN_ID` | http.server, pathlib |
 | io.swarm | Swarm delegation (agent list, loop check, URL resolve) | `from_env, parse, resolve, agents_str, find, check_once, check_loop` | collections, urllib.parse, core.inference (token_for, lazy) |
 | io.tg | Telegram bot integration (polling, queues) | `TelegramBot` | none |
 | io.tools | Shell tools (bash, grep, read_file, write_file, edit_file); every long wait polls the turn's stop event in short slices | `run_bash, run_grep, read_file, write_file, edit_file, stop_hit, wait_slices, kill_group, cap_text, BASH_TIMEOUT, GREP_TIMEOUT, TOOL_OUT_CAP, CONTENT_CAP, GREP_MAX_COUNT` | modules.ui.render, modules.core.filelock |

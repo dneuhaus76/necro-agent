@@ -3,7 +3,7 @@
 import codecs, hashlib, json, os, select, shutil, signal, socket, subprocess
 import bisect, sys, termios, threading, time, tty
 from pathlib import Path
-VERSION = "0.1.038"  # format: MAJOR.MINOR.PATCH (PATCH 3-stellig, 0-gepaddet)
+VERSION = "0.1.039"  # format: MAJOR.MINOR.PATCH (PATCH 3-stellig, 0-gepaddet)
 def load_cfg():
     """necro.cfg (JSON) from cwd, then from the script dir; env vars take precedence."""
     for d in (Path.cwd(), Path(__file__).resolve().parent):
@@ -297,7 +297,9 @@ def peer_refresh():
     def _line(p):
         b = peer_busy(p)  # True/False/None (unknown, 5 s TTL cache in api.py)
         state = "busy" if b else "idle" if b is False else "status unknown"
-        return f"{p['id']} (pid {p['pid']}, {p['cwd']}, {state})"
+        # model/url are optional (older instances do not publish them)
+        who = f", {p['model']} @ {p.get('url') or '?'}" if p.get("model") else ""
+        return f"{p['id']} (pid {p['pid']}, {p['cwd']}, {state}{who})"
     desc = PEER_TOOL["function"]["description"].rsplit("Instances: ", 1)[0] + \
         ("Instances: " + "; ".join(_line(p) for p in ps) if ps
          else "Instances: (none - no sibling NECRO running)")
@@ -507,6 +509,11 @@ class App(KeyHandler, TurnMixin, ViewMixin):
                 self.model = arg
                 self.model_info = probe.default_info(self.ctx)  # reset to empty (all keys) until the re-probe lands
                 threading.Thread(target=_resolve_model_info, args=(self,), daemon=True).start()  # re-probe the new model
+                if self.peer is not None:  # keep the published model in the discovery file current
+                    try:
+                        self.peer.announce(model=arg)
+                    except OSError as e:
+                        self.add("error", f"peer discovery not updated: {type(e).__name__}: {e}")
                 self.add("info", f"model: {arg} (probe laeuft …)")
         elif t in TEMPLATES or any(t.startswith(c + " ") for c in TEMPLATES):  # prompt template
             cmd, _, rest = t.partition(" ")
@@ -662,7 +669,9 @@ def main():
     start_background(app)  # daemon threads (model probe, swarm availability)
     if REMOTE:  # peer-API + sibling discovery only in remote mode
         from modules.io.api import PeerAPI  # peer discovery + HTTP API
-        app.peer = PeerAPI(app, host=PEER_HOST, port=PEER_PORT, turn_timeout=PEER_TURN_TIMEOUT)
+        # model/url are published in the discovery file (a parent sees which model a sibling runs)
+        app.peer = PeerAPI(app, host=PEER_HOST, port=PEER_PORT, turn_timeout=PEER_TURN_TIMEOUT,
+                           model=app.model, url=BASE)
         peer_refresh()
     if tg_enabled:
         token = os.environ.get("NECRO_TELEGRAM_TOKEN") or CFG.get("telegram_token")

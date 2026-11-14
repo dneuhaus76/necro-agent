@@ -216,9 +216,13 @@ def peer_prompt(inst, task, timeout=None, hops=1, budget_left=None):
         return f"error: peer {inst['id']} sent a malformed reply (no 'result' field)"
     return f"[peer {inst['id']}] {o['result']} ({o.get('tool_calls', 0)} tool calls)"
 class PeerAPI:
-    def __init__(self, app, host="127.0.0.1", port=0, turn_timeout=PEER_TURN_TIMEOUT):
+    def __init__(self, app, host="127.0.0.1", port=0, turn_timeout=PEER_TURN_TIMEOUT,
+                 model=None, url=None):
         """host/port configurable: Docker needs 0.0.0.0 + a fixed, exposed port.
-        turn_timeout (s): max wall time of a peer turn (watchdog + HTTP waits)."""
+        turn_timeout (s): max wall time of a peer turn (watchdog + HTTP waits).
+        model/url: published in the discovery file so a parent sees which model a
+        sibling runs (None = omit, older instances do not have the fields)."""
+        self.model, self.url = model, url
         global OWN_ID, PEER_CLAIM_TTL
         self.app = app
         self.turn_timeout = turn_timeout
@@ -241,17 +245,36 @@ class PeerAPI:
             self.host = fb_host
             srv = ThreadingHTTPServer((fb_host, 0), _make_handler(self))
         self.port = srv.server_address[1]
+        self._srv = srv  # kept for a deterministic shutdown in tests
         # incoming peer turns are queued and run one after another -
         # a second POST no longer gets 409 (the sender would have to retry itself)
         app._peer_queue = queue.Queue()
         threading.Thread(target=self._peer_worker, daemon=True).start()
         self.path = PEER_DIR / f"necro-{self.id}.json"
-        _atomic_write(self.path, json.dumps({"id": self.id, "host": self.host,
-                                             "ip": local_ip() if self.host in ("0.0.0.0", "::") else "127.0.0.1",
-                                             "port": self.port, "token": self.token,
-                                             "peer_turn_timeout": self.turn_timeout,
-                                             "pid": os.getpid(), "cwd": os.getcwd()}))
-        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.announce()
+        # 0.05 s poll: a shutdown() (test teardown, /quit) must not wait the 0.5 s
+        # serve_forever default - the accept loop is otherwise idle either way
+        threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.05},
+                         daemon=True).start()
+    def announce(self, model=None, url=""):
+        """(Re)write the discovery file. model/url are optional in the FILE (older
+        instances lack them, readers must tolerate that); announce(model=...) refreshes
+        them after a /model switch so a parent never sees a stale model name."""
+        if model is not None:
+            self.model = model
+        if url:
+            self.url = url
+        d = {"id": self.id, "host": self.host,
+             "ip": local_ip() if self.host in ("0.0.0.0", "::") else "127.0.0.1",
+             "port": self.port, "token": self.token,
+             "peer_turn_timeout": self.turn_timeout,
+             "pid": os.getpid(), "cwd": os.getcwd()}
+        if self.model:
+            d["model"] = self.model
+        if self.url:
+            d["url"] = self.url
+        _atomic_write(self.path, json.dumps(d))
+
     def _peer_worker(self):
         """Drain the incoming peer-turn queue - one turn at a time, in order."""
         while True:
