@@ -46,6 +46,24 @@ TG_MILESTONE_EVERY = 20  # telegram progress milestone: one message every N step
 TURN_TIMEOUT = _int("NECRO_TURN_TIMEOUT", "turn_timeout", 3600)
 MAX_TURNS = _int("NECRO_MAX_TURNS", "max_turns", 200)
 CTX = _int("NECRO_CTX_WINDOW", "ctx_window", 8192)  # fallback; real size from inference server
+# per-model context cap: on a weak server the real limit is prefill time, not the
+# window (131k ctx at 100 tok/s = 20 min per step). cfg 'ctx_models' = {model: tokens}
+_cfg_ctx_models = CFG.get("ctx_models")
+CTX_MODELS = _cfg_ctx_models if isinstance(_cfg_ctx_models, dict) else {}
+def ctx_cap(model, ctx):
+    """Context window to use for 'model': the cfg cap from 'ctx_models' when one
+    matches, else the server-reported 'ctx'. Exact model name wins, otherwise the
+    longest key that prefixes the name ('Qwen3-8' -> 'Qwen3-8-Q8_0.gguf').
+    Invalid values (not an int, <= 0) are ignored - never cap to nothing."""
+    key = model if model in CTX_MODELS else max(
+        (k for k in CTX_MODELS if model.startswith(k)), key=len, default=None)
+    if key is None:
+        return ctx
+    try:
+        v = int(CTX_MODELS[key])
+    except (TypeError, ValueError):
+        return ctx
+    return v if v > 0 else ctx
 # Peer-API: bind address + port, configurable (Docker: host 0.0.0.0 + fixed port)
 PEER_HOST = os.environ.get("NECRO_PEER_HOST", CFG.get("peer_host", "127.0.0.1"))
 PEER_PORT = _int("NECRO_PEER_PORT", "peer_port", 0)  # 0 = ephemeral
@@ -157,7 +175,10 @@ def _resolve_model_info(app):
     """Model probe (background): fills app.ctx / app.reasoning_effort / app.model_info
     and marks the UI dirty when the results arrive."""
     def on_done(info, think):
-        app.ctx, app.reasoning_effort, app.model_info = info["ctx"], info["effort"], info
+        # the cfg cap wins over the server window: a slow server's real limit is prefill time
+        app.ctx, app.reasoning_effort, app.model_info = ctx_cap(app.model, info["ctx"]), info["effort"], info
+        app.ctx_raw = info["ctx"]  # keep the uncapped server value for later /model switches
+        app.model_info["ctx"] = app.ctx  # /model shows the effective window, not the raw server value
         if not isinstance(_cfg_reason, bool):
             app.reasoning = think
         app.dirty = True
@@ -379,7 +400,8 @@ class App(KeyHandler, TurnMixin, ViewMixin):
         self.reasoning = REASONING  # request-level thinking toggle (probe may update it)
         self.reasoning_effort = ""  # server-reported effort string for display
         self.model_info = probe.default_info(CTX)  # filled by the background probe
-        self.ctx, self.ctx_used = CTX, 0  # ctx_used: real prompt_tokens
+        self.ctx, self.ctx_used = ctx_cap(MODEL, CTX), 0  # ctx_used: real prompt_tokens
+        self.ctx_raw = CTX  # server-reported window (uncapped) - the base for a /model switch
         self.last_completion_tokens = 0  # completion tokens of the last stream (turn trace)
         self.ctx_est = len(json.dumps(self.messages, ensure_ascii=False)) // 3  # cached estimate (db_sync refreshes it)
         from modules.core.sessiondb import SessionDB  # turns DB: one row per session, parallel-safe, 7-day pruning
@@ -513,6 +535,7 @@ class App(KeyHandler, TurnMixin, ViewMixin):
                 self.add("info", self.model_info_text())
             else:
                 self.model = arg
+                self.ctx = ctx_cap(arg, self.ctx_raw)  # cfg cap applies before the probe answers
                 self.model_info = probe.default_info(self.ctx)  # reset to empty (all keys) until the re-probe lands
                 threading.Thread(target=_resolve_model_info, args=(self,), daemon=True).start()  # re-probe the new model
                 if self.peer is not None:  # keep the published model in the discovery file current

@@ -15,6 +15,7 @@ KNOWN = {
     "show_edits": bool,
     "max_steps": int,   # int or numeric string (int() is applied at startup)
     "ctx_window": int,  # fallback context window (real size from the inference server)
+    "ctx_models": dict,  # per-model context cap {model: tokens} - wins over the server window
     "peer_host": str,
     "peer_port": int,   # int or numeric string
     "peer_turn_timeout": int,  # max wall time of a peer turn in seconds
@@ -81,4 +82,11 @@ def validate(cfg):
                 issues.append(f"colors['{role}'] unknown role (valid: {', '.join(sorted(ROLES))})")
             elif not (isinstance(idx, int) and not isinstance(idx, bool) and 0 <= idx <= 255):
                 issues.append(f"colors['{role}'] expects int 0-255, got {type(idx).__name__}")
+    ctxm = cfg.get("ctx_models")
+    if isinstance(ctxm, dict):
+        for name, v in ctxm.items():
+            if name.startswith("_"):  # _doc/_note keys carry comments, not values
+                continue
+            if not _ok(v, int) or int(v) <= 0:
+                issues.append(f"ctx_models['{name}'] expects a positive int (tokens), got {v!r}")
     return issues
