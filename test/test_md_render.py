@@ -1,18 +1,16 @@
 """agent answers are rendered as structured Markdown in the terminal.
 
 Line-based renderer in ui/render.py (md_lines) - no App state, no full Markdown
-parser. Covered: headlines (with emoji marker on the top levels), inline
-bold/italic/code, lists (bullet, ordered, nested, task checkboxes), fenced code
-blocks, quotes and horizontal rules, and tables (inline markup inside cells,
-column shrink, visible cut marker).
+parser. Covered: headlines (bold, h1 also underlined - no emoji marker, it reads
+like a bullet), inline bold/italic/code, lists (bullet, ordered, nested, task
+checkboxes), fenced code blocks, quotes and horizontal rules, and tables (inline
+markup inside cells, column shrink, visible cut marker).
 """
 import re
 
 from modules.ui import render as r
 
 PLAIN = lambda lines: [re.sub(r"\x1b\[[0-9;]*m", "", l) for l in lines]  # noqa: E731
-PH = r.HEAD_EMOJI[1]
-H2 = r.HEAD_EMOJI[2]
 
 
 def md(text, width=40):
@@ -24,19 +22,21 @@ def raw(text, width=40):
 
 
 # ---- headlines
-def test_headline_levels_get_bold_and_marker():
+def test_headline_levels_get_bold_and_no_marker():
     out = raw("# Eins\n## Zwei\n### Drei")
     assert ";1" in out[0] and ";4" in out[0]  # h1: bold + underlined
-    assert PH.strip() in PLAIN(out[:1])[0]
-    assert H2.strip() in PLAIN(out[1:2])[0] and ";1" in out[1]  # h2: bold + marker
-    assert PLAIN(out[2:3])[0] == "Drei" and ";1" in out[2]  # deeper levels: no emoji
+    assert PLAIN(out[:1])[0] == "Eins"  # no emoji/bullet in front of a headline
+    assert ";1" in out[1] and ";4" not in out[1]  # h2: bold only
+    assert PLAIN(out[1:2])[0] == "Zwei"
+    assert PLAIN(out[2:3])[0] == "Drei" and ";1" in out[2]  # deeper levels: bold
 
 
-def test_long_headline_wraps_without_marker_on_continuation():
+def test_long_headline_wraps_without_indent():
     lines = md("# Ein sehr langer Titel der ueber die Breite hinausgeht ja")
     assert len(lines) > 1
-    assert lines[0].startswith(PH)
-    assert not lines[1].startswith(PH.strip()) and lines[1].startswith(" " * r.sw(PH))
+    assert lines[0].startswith("Ein sehr langer")
+    assert " ".join(l.strip() for l in lines) == "Ein sehr langer Titel der ueber die Breite hinausgeht ja"
+    assert all(len(l) <= 40 for l in lines)  # wrapped at the width, nothing padded
 
 
 def test_headline_hash_without_space_is_text():
@@ -155,7 +155,7 @@ def test_agent_block_is_rendered_as_markdown(tmp_path, monkeypatch):
 
     app = necro.App()
     plain = PLAIN(app.render(necro.Block("agent", "# Titel\n- punkt\n"), 40))
-    assert plain[0].startswith(PH) and plain[1].startswith("• punkt")
+    assert plain[0].strip() == "Titel" and plain[1].startswith("• punkt")
 
 
 # ---- table cells (Session 66: cells went through no inline() pass, so `code`

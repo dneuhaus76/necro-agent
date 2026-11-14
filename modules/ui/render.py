@@ -252,7 +252,6 @@ def table_lines(rows, width, base):
     out.append(emit([("  ".join("─" * w for w in widths).rstrip(), "")], DARK))
     out += [fmt(r, "") for r in body]
     return out
-HEAD_EMOJI = {1: "\U0001F4CC ", 2: "\U0001F538 "}  # only top levels: a marker on every heading would be noise
 TASK = {" ": "\u2610", "x": "\u2611"}  # "- [ ]" / "- [x]" checkboxes; a checklist marker is a symbol, not emoji
 def md_lines(text, width, base):
     out, code, rows, i = [], False, text.split("\n"), 0
@@ -267,9 +266,10 @@ def md_lines(text, width, base):
             for ch in chunks(ln, width - 2):
                 out.append(emit([("  " + ch + " " * (width - 2 - sw(ch)), "c")], base))
         elif (m := re.match(r"\s{0,3}(#{1,6})\s+(.*)", ln)):
-            pre = HEAD_EMOJI.get(len(m[1]), "")  # keeps the level signal on continuation lines
-            for k, l in enumerate(wrap_segs(inline(m[2], "bu" if len(m[1]) < 3 else "b"), width - sw(pre))):
-                out.append(emit(l, base, pre if k == 0 else " " * sw(pre)))
+            # no emoji marker: a diamond in front of a headline reads like a list
+            # bullet. The level lives in the style - h1 bold+underlined, deeper bold only.
+            for l in wrap_segs(inline(m[2], "bu" if len(m[1]) == 1 else "b"), width):
+                out.append(emit(l, base))
         elif re.fullmatch(r"\s*([-*_])\1{2,}\s*", ln):
             out.append(emit([("─" * width, "")], DARK))
         elif (m := re.match(r"(\s*)([-*+]|\d+[.)])\s+(.*)", ln)):
