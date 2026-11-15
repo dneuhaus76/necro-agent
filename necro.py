@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """NECRO - minimal terminal agent harness (Python 3 stdlib only, Debian 13)."""
-import codecs, hashlib, json, os, select, shutil, signal, socket, subprocess
+import codecs, hashlib, json, os, re, select, shutil, signal, socket, subprocess
 import bisect, sys, termios, threading, time, tty
 from pathlib import Path
-VERSION = "0.1.042"  # format: MAJOR.MINOR.PATCH (PATCH 3-stellig, 0-gepaddet)
+VERSION = "0.1.043"  # format: MAJOR.MINOR.PATCH (PATCH 3-stellig, 0-gepaddet)
 def load_cfg():
     """necro.cfg (JSON) from cwd, then from the script dir; env vars take precedence."""
     for d in (Path.cwd(), Path(__file__).resolve().parent):
@@ -50,20 +50,47 @@ CTX = _int("NECRO_CTX_WINDOW", "ctx_window", 8192)  # fallback; real size from i
 # window (131k ctx at 100 tok/s = 20 min per step). cfg 'ctx_models' = {model: tokens}
 _cfg_ctx_models = CFG.get("ctx_models")
 CTX_MODELS = _cfg_ctx_models if isinstance(_cfg_ctx_models, dict) else {}
+CATCH_ALL = "*"  # ctx_models key for every model without a specific entry
+def _cap_norm(name):
+    """Model names reach us as 'Qwen3-8-Q8_0.gguf', 'Qwen3.8-27B-Swift' or
+    'Qwen3_8': separators and case differ between config and server, the model
+    does not. Normalising both sides makes one entry hit all spellings."""
+    return re.sub(r"[-._\s]+", "-", str(name).strip().lower())
+CAP_KEYS = {}  # normalised key -> original key (built lazily, CTX_MODELS may change)
+def ctx_cap_key(model):
+    """The 'ctx_models' key that applies to 'model', or None. Order: exact match,
+    then the longest key that prefixes the model id ('qwen3-8' -> 'qwen3-8-...gguf'),
+    then the catch-all '*'. Keys starting with '_' are cfg comments, not entries."""
+    global CAP_KEYS
+    entries = {k: v for k, v in CTX_MODELS.items() if isinstance(k, str) and not k.startswith("_")}
+    if not entries:
+        return None
+    CAP_KEYS = {_cap_norm(k): k for k in entries}
+    m = _cap_norm(model)
+    if m in CAP_KEYS:
+        return CAP_KEYS[m]
+    prefix = max((k for k in CAP_KEYS if m.startswith(k)), key=len, default=None)
+    if prefix is not None:
+        return CAP_KEYS[prefix]
+    return CATCH_ALL if CATCH_ALL in entries else None
 def ctx_cap(model, ctx):
     """Context window to use for 'model': the cfg cap from 'ctx_models' when one
-    matches, else the server-reported 'ctx'. Exact model name wins, otherwise the
-    longest key that prefixes the name ('Qwen3-8' -> 'Qwen3-8-Q8_0.gguf').
+    matches, else the server-reported 'ctx'. Matching is separator/case tolerant
+    (see ctx_cap_key); a cap never raises the window above the server value.
     Invalid values (not an int, <= 0) are ignored - never cap to nothing."""
-    key = model if model in CTX_MODELS else max(
-        (k for k in CTX_MODELS if model.startswith(k)), key=len, default=None)
+    key = ctx_cap_key(model)
     if key is None:
         return ctx
     try:
         v = int(CTX_MODELS[key])
     except (TypeError, ValueError):
         return ctx
-    return v if v > 0 else ctx
+    if v <= 0:
+        return ctx
+    return min(v, ctx) if ctx > 0 else v  # the server window stays the hard limit
+def num(n):
+    """Thousands separator as used in de_CH: 12'345 (plain ASCII, TG-safe)."""
+    return f"{int(n):,}".replace(",", "'")
 # Peer-API: bind address + port, configurable (Docker: host 0.0.0.0 + fixed port)
 PEER_HOST = os.environ.get("NECRO_PEER_HOST", CFG.get("peer_host", "127.0.0.1"))
 PEER_PORT = _int("NECRO_PEER_PORT", "peer_port", 0)  # 0 = ephemeral
@@ -113,10 +140,13 @@ TG_COMMANDS = (
     "  /stop         - interrupt the current turn\n"
     "  /new          - new session (reset context)\n"
     "  /quit         - quit NECRO\n"
-    "  /status       - show context/token usage\n"
+    "  /status       - context/token usage (real or labelled estimate)\n"
     "  /help         - this list\n"
     "  <Text>        - normal prompt (starts a turn)"
 )
+# read-only queries: answered immediately, even while a turn runs - they only read
+# state (tokens, help text), so queueing them behind a tool call would just be stale.
+INSTANT_CMDS = ("/help", "/status")
 # the TUI key + command reference (shown by /help in the prompt)
 TUI_HELP = (
     "Keys:\n"
@@ -127,6 +157,7 @@ TUI_HELP = (
     "  /help         - this reference\n"
     "  /model [name] - model details / switch model\n"
     "  /cd <dir>     - change working directory\n"
+    "  /status       - context/token usage (real or labelled estimate)\n"
     "  /clear|/new   - new session (reset context)\n"
     "  /review /test /plan - prompt templates\n"
     "  /quit         - quit NECRO\n"
@@ -159,7 +190,7 @@ from modules.ui.render import CHOCOLATE, GREY, DARK, RED, TELEGRAM, EMBLEM  # no
 # DB lives in data/ (WAL mode creates -wal/-shm side files that would clutter the project root)
 DB_PATH = Path(os.environ.get("NECRO_DB", str(Path(__file__).resolve().parent / "data" / "necro.db")))  # per Instanz ueberschreibbar
 # inference-server probes extracted to modules/core/probe.py (pure functions of base+model)
-from modules.core import inference, probe
+from modules.core import inference, probe, providers
 from modules.core import agent as agent_mod  # agent loop (inference + tool execution)
 from modules.io.tools import CONTENT_CAP  # SSOT: MD context load cap
 from modules.core.templates import TEMPLATES, expand as template_expand  # /review /test /plan
@@ -169,6 +200,9 @@ from modules.core.templates import TEMPLATES, expand as template_expand  # /revi
 # concern, so the two are kept separate). Resolved in the background (non-blocking
 # startup): fallback values are used until the probe results arrive; the App instance
 # is notified to redraw.
+# provider overrides (cfg 'providers' + env NECRO_PROVIDERS) - needed behind a proxy
+# that hides the real provider hostname; otherwise the hostname decides
+PROVIDER_OVERRIDES = {**providers.env_overrides(), **providers.cfg_overrides(CFG)}
 _cfg_reason = CFG.get("reasoning")
 REASONING = _cfg_reason if isinstance(_cfg_reason, bool) else False  # startup default; live value on the App
 def _resolve_model_info(app):
@@ -176,14 +210,16 @@ def _resolve_model_info(app):
     and marks the UI dirty when the results arrive."""
     def on_done(info, think):
         # the cfg cap wins over the server window: a slow server's real limit is prefill time
-        app.ctx, app.reasoning_effort, app.model_info = ctx_cap(app.model, info["ctx"]), info["effort"], info
+        app.set_ctx(info["ctx"])  # cfg cap wins, and the active key is remembered
+        app.reasoning_effort, app.model_info = info["effort"], info
         app.ctx_raw = info["ctx"]  # keep the uncapped server value for later /model switches
         app.model_info["ctx"] = app.ctx  # /model shows the effective window, not the raw server value
         if not isinstance(_cfg_reason, bool):
             app.reasoning = think
         app.dirty = True
     probe.resolve(_cfg_reason, BASE, app.model, app.ctx, on_done,
-                  token=inference.token_for(BASE, CFG.get("auth")))  # optional per-server token
+                  token=inference.token_for(BASE, CFG.get("auth")),  # optional per-server token
+                  overrides=PROVIDER_OVERRIDES)
 # swarm availability: background check every 30 s (GET /models, 3 s timeout); the header
 # shows on/off per agent so an offline swarm is visible before a delegate call fails.
 SWARM_UP = {}
@@ -402,6 +438,7 @@ class App(KeyHandler, TurnMixin, ViewMixin):
         self.model_info = probe.default_info(CTX)  # filled by the background probe
         self.ctx, self.ctx_used = ctx_cap(MODEL, CTX), 0  # ctx_used: real prompt_tokens
         self.ctx_raw = CTX  # server-reported window (uncapped) - the base for a /model switch
+        self.ctx_capped_key = ctx_cap_key(MODEL)  # active cfg 'ctx_models' entry (None = server value)
         self.last_completion_tokens = 0  # completion tokens of the last stream (turn trace)
         self.ctx_est = len(json.dumps(self.messages, ensure_ascii=False)) // 3  # cached estimate (db_sync refreshes it)
         from modules.core.sessiondb import SessionDB  # turns DB: one row per session, parallel-safe, 7-day pruning
@@ -465,9 +502,39 @@ class App(KeyHandler, TurnMixin, ViewMixin):
                     pass
             self._queued_block = None
         self.dirty = True
+    def set_ctx(self, raw):
+        """Effective context window for a raw server value, plus the cfg 'ctx_models'
+        key that limited it (None = server value). Status line and /status show that
+        key, so a configured cap that never matches is visible instead of silent."""
+        self.ctx_capped_key = ctx_cap_key(self.model)
+        self.ctx = ctx_cap(self.model, raw)
+        return self.ctx
+    def status_text(self):
+        """Text for /status - TUI info block and Telegram reply share it, so the
+        numbers can never drift apart. Token source: real prompt_tokens of the last
+        request; before the first request (or after a reset) a labelled estimate."""
+        used, src = self.ctx_used, "real, letzte Anfrage"
+        if not used:
+            used, src = self.ctx_est, "geschaetzt"
+        pct = 100.0 * used / self.ctx if self.ctx else 0.0
+        state = f"busy (step {self.step})" if self.busy else "idle"
+        cap = self.ctx_capped_key
+        lines = [
+            f"status: {state} | turn {self.turns}",
+            f"model: {self.model} (ctx {self.ctx // 1000}k, "
+            + (f"cap ctx_models['{cap}']" if cap else "server value") + ")",
+            f"tokens: {num(used)} / {num(self.ctx)} ({pct:.1f}%, {src})",
+            f"frei: {num(max(self.ctx - used, 0))} tokens",
+        ]
+        if self.last_completion_tokens:
+            lines.append(f"letzte Antwort: {num(self.last_completion_tokens)} tokens")
+        lines.append(f"cwd: {os.getcwd()}")
+        return "\n".join(lines)
     def model_info_text(self):
-        """Human-readable model details for the /model command (like the old model_info.sh)."""
-        return probe.info_text(self.model, self.model_info)
+        """Human-readable model details for the /model command. The provider profile
+        decides which rows make sense (a hosted API has no GPU layers/threads)."""
+        prof = providers.resolve(BASE, PROVIDER_OVERRIDES)
+        return probe.info_text(self.model, self.model_info, prof)
     def _start_turn(self, display, content, chat_id=None):
         """Common turn start: user block + context append + background turn thread.
         display may differ from content (Telegram shows the [telegram:sender] prefix)."""
@@ -487,7 +554,7 @@ class App(KeyHandler, TurnMixin, ViewMixin):
         Note: submit() only treats '/model' or '/model <arg>' as a command -
         '/modelFoo' falls through to _start_turn there, so this must NOT match
         it either (a turn that is misclassified here skips the 5 s wait-ast)."""
-        if t in ("/help", "/quit", "/clear", "/new") \
+        if t in ("/help", "/quit", "/clear", "/new", "/status") \
                 or t == "/model" or t.startswith("/model ") \
                 or t.startswith("/cd "):
             return False
@@ -512,6 +579,18 @@ class App(KeyHandler, TurnMixin, ViewMixin):
             if self.busy and self._queued:  # Enter on empty input cancels the queued prompt
                 self.cancel_queued()
             return
+        if t == "/quit":  # quit also mid-turn: an explicit quit intent must not wait for a tool call
+            if self.busy:
+                self.abort()
+                self.add("info", "abort: laufender Turn wird beendet …")
+            self.quit = True
+            return
+        if t in INSTANT_CMDS:  # read-only queries answered NOW, also while busy (no queue wait)
+            self.history = (self.history + [t])[-100:]  # still recallable via arrows
+            self._hist_i = len(self.history)
+            self.buf, self.cur, self.tab_hint, self.menu = "", 0, "", None
+            self.add("info", TUI_HELP if t == "/help" else self.status_text())
+            return
         if self.busy:  # queue - prompt moves into a queued block, input line stays free
             if self._queued:  # a queued prompt already pending: replace it
                 self.cancel_queued()
@@ -523,11 +602,7 @@ class App(KeyHandler, TurnMixin, ViewMixin):
         self.history = (self.history + [t])[-100:]
         self._hist_i = len(self.history)
         self.buf, self.cur, self.tab_hint, self.menu = "", 0, "", None
-        if t == "/help":
-            self.add("info", TUI_HELP)
-        elif t == "/quit":
-            self.quit = True
-        elif t in ("/clear", "/new"):  # /new = /clear (same context reset as Telegram /new)
+        if t in ("/clear", "/new"):  # /new = /clear (same context reset as Telegram /new)
             self.clear_session()
         elif t == "/model" or t.startswith("/model "):  # /model = details, /model <name> = switch
             arg = t.split(" ", 1)[1].strip() if " " in t else ""
@@ -535,7 +610,7 @@ class App(KeyHandler, TurnMixin, ViewMixin):
                 self.add("info", self.model_info_text())
             else:
                 self.model = arg
-                self.ctx = ctx_cap(arg, self.ctx_raw)  # cfg cap applies before the probe answers
+                self.set_ctx(self.ctx_raw)  # cfg cap applies before the probe answers
                 self.model_info = probe.default_info(self.ctx)  # reset to empty (all keys) until the re-probe lands
                 threading.Thread(target=_resolve_model_info, args=(self,), daemon=True).start()  # re-probe the new model
                 if self.peer is not None:  # keep the published model in the discovery file current
@@ -579,14 +654,14 @@ class App(KeyHandler, TurnMixin, ViewMixin):
             self.clear_session()
             self.tg.send(chat_id, "new: new session (context reset)")
             return
-        if text == "/quit":  # stop the app from Telegram
+        if text == "/quit":  # stop the app from Telegram (mid-turn: abort first, no waiting)
+            if self.busy:
+                self.abort()
             self.tg.send(chat_id, "quit: NECRO is shutting down ...")
             self.quit = True
             return
-        if text == "/status":
-            # show context/token usage: 'status: context X% (Y/Z tokens), turn N'
-            pct = int(100 * self.ctx_used / self.ctx) if self.ctx else 0
-            self.tg.send(chat_id, f"status: context {pct}% ({self.ctx_used}/{self.ctx} tokens), turn {self.turns}")
+        if text == "/status":  # same text as the TUI /status (shared status_text)
+            self.tg.send(chat_id, self.status_text())
             return
         if self.busy:
             # same queue behaviour as the TUI - the prompt runs right after
@@ -727,8 +802,10 @@ def main():
     try:
         tty.setraw(fd)
         # alt screen + bracketed paste + underline cursor (DECSCUSR 2) instead of
-        # the terminal default block
-        os.write(1, b"\x1b[?1049h\x1b[?2004h" + CURSOR_UNDERLINE)
+        # the terminal default block; 1000+1006 reports the wheel as SGR mouse
+        # events (otherwise alt-screen "alternate scroll" turns it into arrows,
+        # which walk the prompt history instead of the content)
+        os.write(1, b"\x1b[?1049h\x1b[?2004h\x1b[?1000h\x1b[?1006h" + CURSOR_UNDERLINE)
         while not app.quit:
             if select.select([fd], [], [], poll_timeout(app))[0]:
                 data = os.read(fd, 4096)
@@ -758,7 +835,7 @@ def main():
             app.peer.close()
         app.sessions.close()  # checkpoint the WAL, release the sqlite handle
         try:
-            os.write(1, b"\x1b[?2004l" + b"\x1b[?1049l" + CURSOR_DEFAULT + b"\x1b[?25h")
+            os.write(1, b"\x1b[?2004l" + b"\x1b[?1006l\x1b[?1000l" + b"\x1b[?1049l" + CURSOR_DEFAULT + b"\x1b[?25h")
         except OSError:
             pass  # dead terminal (EPIPE): nothing to restore anyway
         termios.tcsetattr(fd, termios.TCSADRAIN, old)

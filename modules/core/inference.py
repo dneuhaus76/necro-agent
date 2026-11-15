@@ -3,6 +3,7 @@ Pure functions of (base, body) - no App state; the caller passes the connection
 list so abort() can close in-flight requests (main stream + swarm sub-requests)."""
 import http.client, json, os
 from urllib.parse import urlparse
+from modules.core import providers
 class HTTPError(RuntimeError):
     """Non-200 response. status: the HTTP status code (4xx = definitive
     rejection -> non-retryable; 5xx = transient server fault -> retryable,
@@ -60,18 +61,10 @@ def open_conn(base, body, conns=None, timeout=300, token=None):
             pass
         raise
     return conn, r
-def thinking_value(base, on):
-    """Provider-specific 'thinking' request field. llama.cpp takes a bool;
-    DeepSeek (api.deepseek.com) requires a struct: {"type": "enabled"|"disabled"}.
-    Anything else (OpenAI-compatible servers) keeps the plain bool. Google
-    (generativelanguage.googleapis.com) rejects the unknown field with HTTP 400
-    -> None, so the caller omits it entirely."""
-    h = urlparse(base).hostname or ""
-    if "googleapis.com" in h:
-        return None
-    if "deepseek.com" in h:
-        return {"type": "enabled" if on else "disabled"}
-    return bool(on)
+def thinking_value(base, on, overrides=None):
+    """Provider-specific 'thinking' request field - see core.providers (llama.cpp
+    takes a bool, DeepSeek a struct, Google rejects the field -> None = omit)."""
+    return providers.thinking_field(providers.resolve(base, overrides), on)
 def call_extra(tc):
     """Provider payload of one tool call that must be echoed back verbatim.
     Google's OpenAI-compatible endpoint returns the thought signature as

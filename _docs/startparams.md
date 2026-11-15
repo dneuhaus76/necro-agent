@@ -56,7 +56,7 @@ Single Source of Truth for all configuration sources: CLI flag, env vars,
 | `max_steps` | int | `25` | Max agent steps per turn |
 | `max_turns` | int | `200` | Max turns per session (0 = off) |
 | `ctx_window` | int | `8192` | Fallback context window (real size from the inference server) |
-| `ctx_models` | dict | `{}` | Per-model context cap `{model: tokens}`; wins over the server window. Key matches exactly or as prefix (`Qwen3-8` -> `Qwen3-8-Q8_0.gguf`) |
+| `ctx_models` | dict | `{}` | Per-model context cap `{model: tokens}`; wins over the server window but never goes above it. Key = model name or a prefix of it; `-`, `.`, `_`, spaces and case are ignored (`Qwen3-8` hits `Qwen3.8-27B-Swift`). `"*"` = default for every model. Active entry shows as `(cap <key>)` in the status line and in `/status`. Keys starting with `_` are comments |
 | `peer_host` / `peer_port` | str / int | see above | Peer-API bind |
 | `peer_turn_timeout` | int | `600` | Max wall time of a peer turn in s |
 | `peer_max_hops` | int | `1` | Max peer hops in one chain |

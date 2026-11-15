@@ -30,8 +30,8 @@ chat.
 |---|---|
 | `/stop` | Interrupt the current turn |
 | `/new` | New session (reset context) |
-| `/quit` | Quit NECRO |
-| `/status` | Context/token usage |
+| `/quit` | Quit NECRO (aborts a running turn first) |
+| `/status` | Token/context usage (real, or a labelled estimate) - answered immediately, also mid-turn |
 | `/help` | This list |
 | `<text>` | Normal prompt (starts a turn) |
 

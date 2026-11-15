@@ -108,5 +108,9 @@ reflect the overrides. Roles are validated against `ROLES` in
 ^t thinking · ^o tools · ^x edits
 ↑/↓ history · PgUp/PgDn scroll · Alt+Enter newline
 TAB complete (/commands) · Esc abort / close menu · ^c clear (idle) / abort (busy)
-/help · /model [name] · /cd <dir> · /clear|/new · /review /test /plan · /quit
+/help · /status · /model [name] · /cd <dir> · /clear|/new · /review /test /plan · /quit
 ```
+
+`/help` and `/status` are read-only: they answer immediately, even while a turn
+runs. Everything else (and every prompt) is queued and picked up at the next
+step boundary; `/quit` aborts a running turn before it exits.
