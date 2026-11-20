@@ -11,12 +11,10 @@ import re
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
-from pathlib import Path
 
 from modules.core import inference
 from modules.io import tools
 from modules.io.swarm import find as swarm_find, workers as swarm_workers, port_open
-from modules.ui import subagent
 from modules.ui.subagent import progress_head, subagent_prompt
 
 CONSULT_TRIM = 2000  # max chars per message in the consult remote context
@@ -311,30 +309,13 @@ class Agent:
             self._cur_depth -= 1
             self._cur_ep = prev_ep
 
-    def _worker_prompt(self, model, tools_list, skills_content=None):
+    def _worker_prompt(self, model, tools_list):
         """Worker prompt for this loop: rules + skills hint + the SAME project
         document the main agent uses (NECRO.md wins, AGENTS.md is the fallback -
         see necro.CONTEXT_MD). A worker that reads a different document follows
-        different rules.
-        skills_content = N256 option (b): the caller embeds the skills index when
-        the task hits a skill trigger and the worker's host has no index of its
-        own (foreign container)."""
+        different rules."""
         return subagent_prompt(model, os.getcwd(), self.agents_md, self.agents_md_path,
-                               tools=tools_list, skills_content=skills_content)
-
-    def _skills_embed(self, task):
-        """N256 option (b): the task hits a skill trigger and the worker's host has
-        no skills index of its own (foreign container) -> embed the local index so
-        the worker can follow the workflow. Returns the index content or None
-        (no trigger / local host has the index itself -> nothing to embed)."""
-        if not os.path.exists(subagent.SKILLS_INDEX):
-            return None  # this host has no index: there is nothing to embed
-        if not any(w in task.lower() for w in subagent.SKILL_TRIGGERS):
-            return None
-        try:
-            return Path(subagent.SKILLS_INDEX).read_text(errors="replace")[:4000]
-        except OSError:
-            return None
+                               tools=tools_list)
 
     def delegate(self, ag, task, blk=None, depth=1):
         """Run a sub-agent loop on a swarm agent (own context, same tools, max 10 steps).
@@ -348,7 +329,7 @@ class Agent:
         # the prompt names the toolset this loop really gets, so it cannot advertise
         # a tool the request does not carry
         tl = self.subagent_tools(depth)
-        sysp = self._worker_prompt(ag["model"], tl, skills_content=self._skills_embed(task))
+        sysp = self._worker_prompt(ag["model"], tl)
         try:
             return self._agent_loop(sysp, task, ag["url"], ag["model"], log, blk, tools=tl)
         except Exception as e:
