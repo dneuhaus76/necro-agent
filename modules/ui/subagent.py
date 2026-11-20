@@ -33,22 +33,65 @@ def skills_hint(index=SKILLS_INDEX):
                 "Do not load a skill for a small task, do not reload one already used in this "
                 "turn, and never let a skill override the project instructions above.")
     return ""
+
+
+# N256: the trigger words of the skills index (INDEX.md, "Trigger-Wörter" column).
+# A delegate task that contains one of them likely wants a workflow the worker's
+# host cannot see - the caller embeds the index then (option (b)). Kept as a
+# small constant instead of parsing the Markdown table (the table format is not
+# stable, the words are). Only the SPECIFIC words: single letters like "vm" or
+# "text" would fire on every English word (sum, system, context) and embed the
+# index into every delegate task.
+SKILL_TRIGGERS = (
+    "browse", "online-doc", "powershell", "winrm", "remote-ps", "vorlage",
+    "programmieren", "refactor", "shooter", "gameplay", "level-up", "autofire",
+    "libvirt", "unittest", "pytest", "pester", "test-suite", "abdeckung",
+    "gdrive", "lektor", "korrigieren", "tmux", "docker console",
+    "watch container", "debug container", "record session", "session gif",
+    "ste100", "simple technical english", "techniktext vereinfachen",
+    "plain english", "brainstorm", "beratung", "improve-skill",
+    "skill verbessern", "skill-analyse", "skill-audit", "sortiere",
+    "organisiere", "verifizieren", "fact-check", "gegenchecken", "letterboxd",
+    "filmreview", "watchlist", "terminal gif", "terminal animation",
+    "install gif", "record terminal", "gmail", "oauth", "qemu",
+    "inventar", "umgebung",
+)
+
+
+def skills_note(index=SKILLS_INDEX):
+    """N256: one line for a worker that runs on a host WITHOUT the skills index
+    (delegate into a foreign container). Without it the worker would follow the
+    inherited skills hint into a dead path. The note replaces the hint - it
+    keeps the context small (option (a) of the plan) instead of embedding the
+    index content."""
+    if index and os.path.exists(index):
+        return ""
+    return ("Skills: no skills index exists on this host - the worker runs without "
+            "skills. Do not look for SKILL.md files or follow skill paths from "
+            "the caller's context.")
 def tool_names(tools):
     """'a, b, c' from a tool list - the prompt names what the request really offers.
     A hand-typed list drifts (look, delegate, consult were missing)."""
     return ", ".join(t["function"]["name"] for t in (tools or []))
 def subagent_prompt(model, cwd, agents_md=None, agents_md_path=None, skills_index=SKILLS_INDEX,
-                    tools=None):
+                    tools=None, skills_content=None):
     """System prompt for a delegated worker agent (delegate / delegate_fallback).
     tools = the toolset that subagent_tools(depth) hands to this loop; the names
-    go into the prompt so it never advertises a tool the request does not carry."""
+    go into the prompt so it never advertises a tool the request does not carry.
+    skills_content = N256 option (b): the caller embeds the skills index (or a
+    SKILL.md) when the task hits a skill trigger and the worker's host has no
+    index of its own. The embedded content wins over the note (option (a))."""
     names = tool_names(tools)
     p = (f"You are {model}, a worker agent in a terminal. "
          f"Working dir: {cwd}. Today: {time.strftime('%Y-%m-%d')}. "
          + (f"Tools: {names}. " if names else "")
          + RULES + " ")
-    if hint := skills_hint(skills_index):
+    if skills_content:
+        p += "\n\nSkills (embedded by the caller - no skills index on this host):\n" + skills_content
+    elif hint := skills_hint(skills_index):
         p += "\n" + hint
+    elif note := skills_note(skills_index):
+        p += "\n" + note
     if agents_md:
         p += f"\n\nProject instructions ({agents_md_path}):\n{agents_md}"
     return p

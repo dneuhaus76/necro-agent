@@ -19,14 +19,14 @@ Structure: `modules/core/` (pure logic), `modules/ui/` (rendering/sub-agent), `m
 | core.templates | Prompt template expansion (/review, /test, /plan) | `expand` | none |
 | core.block | TUI log block (one user/agent/think/tool/info entry), state only | `Block` | none |
 | core.turn | Agent turn execution (one turn = stream -> tool calls -> results), step/turn guard rails, turn trace; runs in its own thread | `TurnMixin` (mixin for App), `configure(**kw)` (values injected by necro.py) | core.inference (via app.agent), io.tools |
-| core.agent | Agent loop (inference + tool execution): stream/complete/retry, sub-agent loop (delegate/consult), compact, tool dispatch | `Agent(app, base, step_timeout, tools, sub_tools, swarm, swarm_up, agents_md, agents_md_path, provider=None, swarm_refresh=None)` (N253: `stream()` calls `swarm_refresh()` so the delegate/consult descriptions carry the live status), `provider_of(base)`, `ReplyError`, `parse_reply(raw)`, `content_of(msg)` (malformed-reply guards), `run_tool(c)` + `_args_of(c)` (untrusted tool-call boundary: a bad call returns an error string, never raises), `_kind(c)` (block kind: recall gets its own) | core.inference, io.tools, io.swarm, ui.subagent |
+| core.agent | Agent loop (inference + tool execution): stream/complete/retry, sub-agent loop (delegate/consult), compact, tool dispatch | `Agent(app, base, step_timeout, tools, sub_tools, swarm, swarm_up, agents_md, agents_md_path, provider=None, swarm_refresh=None)` (N253: `stream()` calls `swarm_refresh()` so the delegate/consult descriptions carry the live status), `provider_of(base)`, `ReplyError`, `parse_reply(raw)`, `content_of(msg)` (malformed-reply guards), `run_tool(c)` + `_args_of(c)` (untrusted tool-call boundary: a bad call returns an error string, never raises), `_kind(c)` (block kind: recall gets its own), `_skills_embed(task)` (N256: embeds the local skills index into a delegate task that hits a trigger word) | core.inference, io.tools, io.swarm, ui.subagent |
 
 ## ui/ (rendering + sub-agent prompt)
 
 | Module | Purpose | Public API | Dependencies |
 |--------|---------|------------|--------------|
 | ui.render | Text/Markdown rendering, SGR color codes, word wrap | `cw, sw, clean, chunks, fit, sgr, emit, inline, wrap_segs, diff_view, md_lines, menu_line, set_palette, fg, bg, USER, TEXT, ACCENT, MUTED, ERROR, TELEGRAM` | core.palette |
-| ui.subagent | Sub-agent prompt and live progress | `subagent_prompt, progress_head` | none |
+| ui.subagent | Sub-agent prompt and live progress | `RULES`, `skills_hint(index)`, `skills_note(index)` (N256: worker host without index), `SKILL_TRIGGERS` (N256: task words that trigger the index embed), `subagent_prompt(model, cwd, agents_md, agents_md_path, skills_index, tools, skills_content=None)` (N256 option (b): embedded index wins over the note), `progress_head(agent, step, max_steps, elapsed, kind)` | os, time |
 | ui.view | TUI view: block rendering (incl. the recall kind), screen drawing, input wrapping, incremental-draw cache | `ViewMixin` (mixin for App), `configure(**kw)`, `git_branch` | ui.render |
 | ui.keys | Key handling: key dispatch, TAB completion, history navigation, CSI sequences, mouse mode, raw input feed | `KeyHandler` (mixin for App), `MOUSE_ON`, `MOUSE_OFF` | none (stdlib) |
 
