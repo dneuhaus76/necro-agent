@@ -121,7 +121,8 @@ def _peer_call_dedup(key, fn):
 class Agent:
     def __init__(self, app, base, step_timeout, tools_list, sub_tools, swarm, swarm_up,
                  agents_md, agents_md_path, auth=None, subagent_delegate=False,
-                 subagent_max_depth=1, max_output_tokens=0, provider=None, peer_max_hops=1):
+                 subagent_max_depth=1, max_output_tokens=0, provider=None, peer_max_hops=1,
+                 swarm_refresh=None):
         self.app = app  # App: shared state (messages/model/ctx/stop/conns) + UI hooks
         self.base = base
         self.provider = provider  # cfg 'provider' for the main endpoint (None = hostname decides)
@@ -139,6 +140,10 @@ class Agent:
         self._cur_depth = 0  # nesting level of the running loop (0 = main agent)
         self.swarm = swarm  # list of {url, model}
         self.swarm_up = swarm_up  # live availability dict (mutated by the background check)
+        # N253: rebuild the delegate/consult descriptions with the current status
+        # right before the main model sees the tool list (per-step guard in necro.py
+        # makes this free when nothing changed)
+        self._swarm_refresh = swarm_refresh or (lambda: None)
         self.agents_md = agents_md
         self.agents_md_path = agents_md_path
         self._deleg_fallbacks = 0  # per-turn counters (reset via reset_counters())
@@ -485,6 +490,7 @@ class Agent:
                 msgs[i] = {"role": "user", "content": text}
 
     def stream(self, tools=None):
+        self._swarm_refresh()  # N253: delegate/consult descriptions carry the live status
         # one-shot image injection: push, request, settle - the settle runs even
         # when the turn is aborted, so no base64 ever outlives one request
         img_msgs = self._push_images()

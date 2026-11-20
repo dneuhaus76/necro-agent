@@ -37,14 +37,26 @@ def resolve(cfg, swarm_env, remote, base, model):
     if remote:
         return parse(cfg, None, base, model)
     return []
-def agents_str(swarm):
+def _status_tag(up):
+    """' [on]' / ' [off]' / ' [?]' from a live status (True/False/None = unknown)."""
+    return " [on]" if up is True else " [off]" if up is False else " [?]"
+
+
+def agents_str(swarm, up=None):
     """Agent list for tool descriptions: name + url (unique identity), so the model can
     pick the right agent and see which server it runs on. Duplicate names are shown as
-    'name@host' - the only unambiguous spelling (see find)."""
+    'name@host' - the only unambiguous spelling (see find).
+    up = optional live availability {(url, model): bool} (N253): each agent gets a
+    ' [on]'/' [off]'/' [?]' tag so the model sees the status in the tool list and
+    only picks an offline agent on purpose."""
     dup = {n for n, c in Counter(a["model"] for a in swarm).items() if c > 1}
-    return "; ".join(
-        (f"{a['model']}@{urlparse(a['url']).hostname}" if a["model"] in dup else a["model"])
-        + f" ({a['url']})" for a in swarm)
+    parts = []
+    for a in swarm:
+        name = (f"{a['model']}@{urlparse(a['url']).hostname}" if a["model"] in dup
+                else a["model"])
+        tag = _status_tag(up.get((a["url"], a["model"]))) if up else ""
+        parts.append(f"{name} ({a['url']}){tag}")
+    return "; ".join(parts)
 def find(name, swarm, base, model):
     """Resolve an agent by model name (exact match, then 'name@host' to disambiguate
     duplicate names, else closest by ratio). Returns (agent, None) or (None, error).

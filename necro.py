@@ -3,7 +3,7 @@
 import codecs, json, os, re, select, signal, socket
 import sys, termios, threading, time, tty
 from pathlib import Path
-VERSION = "0.1.047"  # format: MAJOR.MINOR.PATCH (PATCH 3-stellig, 0-gepaddet)
+VERSION = "0.1.048"  # format: MAJOR.MINOR.PATCH (PATCH 3-stellig, 0-gepaddet)
 def load_cfg():
     """necro.cfg (JSON) from cwd, then from the script dir; env vars take precedence."""
     for d in (Path.cwd(), Path(__file__).resolve().parent):
@@ -263,11 +263,14 @@ swarm_up = {}
 
 
 def _swarm_check(app):
-    """Swarm availability loop (background): marks the UI dirty on status changes."""
+    """Swarm availability loop (background): marks the UI dirty on status changes
+    and refreshes the delegate/consult tool descriptions (N253) so the model sees
+    the live status in the tool list."""
     def on_change(up):
         swarm_up.clear()
         swarm_up.update(up)
         app.dirty = True
+        swarm_tool_refresh()
     swarm_check_loop(SWARM, on_change)
 def start_background(app):
     """Daemon threads (model probe, swarm availability) - started in main(),
@@ -341,22 +344,44 @@ TOOLS = [
                  "photos. Not for GIF/BMP.",
          path="Image file path"),
 ]
+# delegate/consult descriptions end with the agent list; the list is rebuilt on
+# every swarm status flip (N253) - the prefix stays fixed so the rebuild is a
+# single string concat.
+_DELEGATE_PREFIX = ("Hand a self-contained task to a swarm agent (separate model on its own server). It runs its own "
+                    "tool loop (bash, read_file, ...) in the same working dir and returns the result. It does NOT see "
+                    "this conversation - include all needed context in the task. Use for work that can be delegated. "
+                    "For a second opinion/expert advice use consult instead. Smaller models (e.g. 2B) are much less "
+                    "capable - keep their tasks simple and self-contained. Agents (duplicate names need 'name@host'): ")
+_CONSULT_PREFIX = ("Bot-to-bot consultation: multi-round dialogue with a swarm agent that may ask up to 3 follow-up "
+                   "questions, which you answer (it sees only your answers, not your full context). Use for expert "
+                   "opinions, reviews, second opinions. For delegated work with tools use delegate instead. "
+                   "Prefer the most capable agent for complex questions. Agents (duplicate names need 'name@host'): ")
 if SWARM:
-    _agents = swarm_agents_str(SWARM)
-    TOOLS.append(tool("delegate",
-                      "Hand a self-contained task to a swarm agent (separate model on its own server). It runs its own "
-                      "tool loop (bash, read_file, ...) in the same working dir and returns the result. It does NOT see "
-                      "this conversation - include all needed context in the task. Use for work that can be delegated. "
-                      "For a second opinion/expert advice use consult instead. Smaller models (e.g. 2B) are much less "
-                      "capable - keep their tasks simple and self-contained. Agents (duplicate names need 'name@host'): " + _agents,
+    TOOLS.append(tool("delegate", _DELEGATE_PREFIX + swarm_agents_str(SWARM),
                       model="Target swarm model name", task="Self-contained task description"))
-    TOOLS.append(tool("consult",
-                      "Bot-to-bot consultation: multi-round dialogue with a swarm agent that may ask up to 3 follow-up "
-                      "questions, which you answer (it sees only your answers, not your full context). Use for expert "
-                      "opinions, reviews, second opinions. For delegated work with tools use delegate instead. "
-                      "Prefer the most capable agent for complex questions. Agents (duplicate names need 'name@host'): " + _agents,
+    TOOLS.append(tool("consult", _CONSULT_PREFIX + swarm_agents_str(SWARM),
                       model="Target swarm model name", question="Question or topic for the consultation"))
 SUB_TOOLS = [t for t in TOOLS if t["function"]["name"] not in ("delegate", "consult", "peer")]  # no recursion / ping-pong
+_swarm_refresh_sig = None  # last built agent list (change guard, see swarm_tool_refresh)
+
+
+def swarm_tool_refresh():
+    """Rebuild the delegate/consult agent list with the live status tags (N253).
+    Called from the background check on every status flip and once per agent step
+    (turn.py) - the guard makes the per-step call free when nothing changed."""
+    global _swarm_refresh_sig
+    if not SWARM:
+        return
+    s = swarm_agents_str(SWARM, swarm_up)
+    if s == _swarm_refresh_sig:
+        return
+    _swarm_refresh_sig = s
+    for t in TOOLS:
+        n = t["function"]["name"]
+        if n == "delegate":
+            t["function"]["description"] = _DELEGATE_PREFIX + s
+        elif n == "consult":
+            t["function"]["description"] = _CONSULT_PREFIX + s
 def peer_turn_tools(hops):
     """multi-hop: toolset of a PEER turn (hops = hop number of this turn,
     1 = direct call from a local turn). peer: only while hops < PEER_MAX_HOPS
@@ -455,7 +480,8 @@ from modules.core.block import Block  # re-export: "from necro import Block" sta
 _turn_cfg(TURN_MAX_STEPS=TURN_MAX_STEPS, SESSION_MAX_TURNS=SESSION_MAX_TURNS, TURN_TIMEOUT_S=TURN_TIMEOUT_S,
           TG_MILESTONE_EVERY=TG_MILESTONE_EVERY, REMOTE=REMOTE,
           PEER_MAX_HOPS=PEER_MAX_HOPS, PEER_TURN_SUBAGENTS=PEER_TURN_SUBAGENTS,
-          peer_refresh=peer_refresh, peer_turn_tools=peer_turn_tools)
+          peer_refresh=peer_refresh, peer_turn_tools=peer_turn_tools,
+          swarm_tool_refresh=swarm_tool_refresh)
 _view_cfg(VERSION=VERSION, BASE_URL=BASE_URL, TURN_MAX_STEPS=TURN_MAX_STEPS, SPINNER=SPINNER, MARK_USER=MARK_USER,
           MARK_TOOL=MARK_TOOL, TOOL_EMOJI=TOOL_EMOJI, PEER_TAG=PEER_TAG, QUEUED_TAG=QUEUED_TAG,
           SWARM=SWARM, swarm_up=swarm_up)
@@ -509,7 +535,8 @@ class App(KeyHandler, TurnMixin, ViewMixin):
                                      subagent_max_depth=SUBAGENT_MAX_DEPTH,
                                      max_output_tokens=MAX_OUTPUT_TOKENS,
                                      provider=PROVIDER_NAME,
-                                     peer_max_hops=PEER_MAX_HOPS)  # agent loop (pure logic)
+                                     peer_max_hops=PEER_MAX_HOPS,
+                                     swarm_refresh=swarm_tool_refresh)  # agent loop (pure logic)
     # ---- db
     def _note_cwd(self):
         """Detect a working-dir change (e.g. via a bash tool call) and flash the status line."""
