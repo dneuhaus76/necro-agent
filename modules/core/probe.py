@@ -217,6 +217,38 @@ def _single_model_info(base, model, ctx_fallback, token):
     return None
 
 
+def _llamacpp_details(info, m, args):
+    """Fill info from a llama.cpp model object that carries BOTH the flat
+    context_length (model max) and status.args (--ctx-size = configured runtime
+    window). The configured value wins - it is what the server actually uses."""
+    def g(flag):
+        return _arg(args, flag)
+    if v := g("--ctx-size"):
+        try:
+            info["ctx"] = int(v)
+        except ValueError:
+            pass  # malformed value - keep the fallback, don't lose the rest
+    info["status"] = (m.get("status") or {}).get("value", "")
+    if eff := _reasoning(args):
+        info["effort"] = eff
+    info["temp"], info["top_k"] = g("--temperature"), g("--top-k")
+    info["top_p"], info["min_p"] = g("--top-p"), g("--min-p")
+    info["arch"] = _arch_text(m.get("architecture"))
+    mfile = g("--model")
+    if mfile:
+        info["file"] = mfile.rsplit("/", 1)[-1]
+    elif "/" in (m.get("source") or ""):
+        info["file"] = m["source"].rsplit("/", 1)[-1]
+    info["gpu_layers"], info["threads"] = g("--n-gpu-layers"), g("--threads")
+    info["flash_attn"] = g("--flash-attn")
+    info["repeat_penalty"], info["presence_penalty"] = g("--repeat-penalty"), g("--presence-penalty")
+    if g("--cache-type-k"):
+        info["kv_cache"] = f"{g('--cache-type-k')}/{g('--cache-type-v')}"
+    if m.get("created"):
+        info["created"] = time.strftime("%Y-%m-%d", time.gmtime(m["created"]))
+    return info
+
+
 def _models_info(base, model, ctx_fallback, token):
     """Details from the OpenAI-compatible GET /models. None when the endpoint is
     missing or fails; a dict with only the fallback ctx when the server answers
@@ -235,34 +267,39 @@ def _models_info(base, model, ctx_fallback, token):
         for m in data.get("data") or []:
             if m.get("id") != model:
                 continue
+            args = (m.get("status") or {}).get("args") or []
+            if args and any(key in m for key in CTX_KEYS):
+                # llama.cpp: both context_length (model max) and --ctx-size in
+                # status.args (configured runtime window) are present.
+                # The configured value wins.
+                return _llamacpp_details(info, m, args)
             if any(key in m for key in CTX_KEYS):  # hosted API (DeepSeek, OpenRouter): flat fields
                 return _flat_info(base, model, ctx_fallback, m)
-            args = (m.get("status") or {}).get("args") or []
-            def g(flag):  # value of a --flag in the server args, '' if absent or dangling
+            # plain llama.cpp (no context_length field): args only
+            def g(flag):
                 return _arg(args, flag)
             info["status"] = (m.get("status") or {}).get("value", "")
-            if v := g("--ctx-size"):  # value configured on the server right now
+            if v := g("--ctx-size"):
                 try:
                     info["ctx"] = int(v)
                 except ValueError:
-                    pass  # malformed value - keep the fallback, don't lose the rest
-            if eff := _reasoning(args):  # server truth, not the request toggle
+                    pass
+            if eff := _reasoning(args):
                 info["effort"] = eff
             info["temp"], info["top_k"] = g("--temperature"), g("--top-k")
             info["top_p"], info["min_p"] = g("--top-p"), g("--min-p")
-            # extra details for /model (architecture, file, GPU/threads, penalties, KV cache, age)
             info["arch"] = _arch_text(m.get("architecture"))
-            mfile = g("--model")  # the loaded .gguf path; 'source' is often just 'preset'
+            mfile = g("--model")
             if mfile:
                 info["file"] = mfile.rsplit("/", 1)[-1]
-            elif "/" in (m.get("source") or ""):  # fallback: a real path in 'source'
+            elif "/" in (m.get("source") or ""):
                 info["file"] = m["source"].rsplit("/", 1)[-1]
             info["gpu_layers"], info["threads"] = g("--n-gpu-layers"), g("--threads")
             info["flash_attn"] = g("--flash-attn")
             info["repeat_penalty"], info["presence_penalty"] = g("--repeat-penalty"), g("--presence-penalty")
-            if g("--cache-type-k"):  # KV cache quantization (k/v), '' when not set
+            if g("--cache-type-k"):
                 info["kv_cache"] = f"{g('--cache-type-k')}/{g('--cache-type-v')}"
-            if m.get("created"):  # server-side model load timestamp -> human date
+            if m.get("created"):
                 info["created"] = time.strftime("%Y-%m-%d", time.gmtime(m["created"]))
     except Exception:
         return None  # no /models (e.g. Google native, dead server): the caller falls back
@@ -302,8 +339,8 @@ def fetch_model_info(base, model, ctx_fallback, token=None, name=None):
 
 def detect_thinking(base, model, token=None):
     """Probe whether the model emits reasoning when thinking is requested (one retry).
-    Providers that reject the 'thinking' field (Google) are probed without it -
-    the probe then just reports no reasoning output."""
+    Providers that reject the 'thinking' field (Google) are probed without it - the
+    probe then just reports no reasoning output."""
     tv = inference.thinking_value(base, True)
     for _ in range(2):
         try:
