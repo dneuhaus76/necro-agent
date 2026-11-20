@@ -67,7 +67,7 @@ def test_tool_emoji_defaults_ssot():
     optional (nur fuer Overrides) – necro.cfg ohne den Block, Defaults intakt."""
     import necro
     from modules.core.palette import EMOJI
-    for tool in ("read_file", "thinking", "peer"):
+    for tool in ("read_file", "thinking", "peer", "look"):
         assert necro.TOOL_EMOJI[tool] == EMOJI[tool]
     assert "tool_emoji" not in necro.CFG
 

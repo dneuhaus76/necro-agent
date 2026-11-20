@@ -41,7 +41,7 @@ ROLE_DOC = {
 EMOJI = {  # tool head symbols (cfg 'tool_emoji' overrides); "▸" for unknown tools
     "bash": "🦴", "edit_file": "✒️", "write_file": "✒️", "read_file": "📓",
     "consult": "🕷️", "delegate": "🕷️", "recall": "🧠", "peer": "💀", "grep": "🔍",
-    "thinking": "🧠",  # thinking-line prefix (not a tool head)
+    "look": "🖼", "thinking": "🧠",  # thinking-line prefix (not a tool head)
 }
 ROLES = frozenset(PALETTE)
 def is_index(value):

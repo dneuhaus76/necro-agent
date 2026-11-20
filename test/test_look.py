@@ -102,6 +102,17 @@ def test_look_tool_result_is_a_plain_string(tmp_path):
     assert ag._pending_images and ag._pending_images[0]["url"].startswith("data:image/png;base64,")
 
 
+def test_look_head_emoji():
+    """the look tool head shows the palette emoji (SSOT), not the fallback marker."""
+    import necro
+    from modules.core.palette import EMOJI
+    assert necro.TOOL_EMOJI["look"] == EMOJI["look"]
+    app = necro.App.__new__(necro.App)
+    app.think, app.show_tools, app.show_edits = False, True, True
+    out = app.render(necro.Block("tool", "look /tmp/x.png\nimage: /tmp/x.png (png, 1 KB)"), 80)
+    assert any("🖼" in l for l in out)
+
+
 def test_look_missing_path_arg():
     ag = _agent()
     assert ag._tool_look({}, None) == "error: look: missing 'path'"
