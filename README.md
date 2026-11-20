@@ -1,6 +1,6 @@
 # NECROMANCER (NECRO)
 
-*A self-hosted **coding agent harness** for your terminal — it finds its siblings and works as a team. Zero dependencies, Python 3 stdlib only.*
+*A **coding agent harness** for your terminal — it finds its siblings and works as a team. Zero dependencies, Python 3 stdlib only.*
 
 [![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-blue.svg)](LICENSE)
 [![Python](https://img.shields.io/badge/Python-3.8%2B-green.svg)](https://www.python.org/)
@@ -51,9 +51,12 @@ and returns the final answer. No API wrappers, no prompt-engineering glue, no
 
 ### See it in action
 
+This is a usecase, to control necro with your mobile. For usecase with terminal --> See peering in the terminal
+>_Trusted = Local LLM / Untrusted = Cloud_
+
 | Telegram → Trusted NECRO → Peer (untrusted container) | What the gif shows |
 |:---:|:---|
-| ![Telegram to peer](_assets/telegram-vpn-mobile-necro.gif) | **The full chain:**<br><br>1. **Telegram** — you send a prompt from your phone.<br>2. **Trusted NECRO** — receives the order, decides to delegate the hard part.<br>3. **Peer (untrusted container)** — receives the task via `peer`, runs it on a frontier model (e.g. Gemini), and returns the result.<br><br>The second half is an SSH session into the untrusted container: the peer's UI displays the incoming task in green — proof that the handoff is a real agent turn, not a hidden API call. |
+| ![Telegram to peer](_assets/telegram-vpn-mobile-necro.gif) | **The full chain:**<br><br>1. **Telegram** — you send a prompt from your phone. **Trusted NECRO** receives the order, maybe he decide to delegate. Therefore he creates a precise order of my whish before and contact another session.<br>2. **Peer (untrusted container)** — receives the task via `peer`, runs the hard part on a frontier model (e.g. Gemini), and returns the result.<br>3. Info Only: If you have **free tiers**, you don't have that much token to use. In that picture — you see that red error message. In case of errors or timeouts the parent himself will bring the job to end<br><br>The second half is an SSH session into the untrusted container: the peer's UI displays the incoming task in green — proof that the handoff is a real agent turn, not a hidden API call. |
 
 ### One-liner: spin up an untrusted peer
 
