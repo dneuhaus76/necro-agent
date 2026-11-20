@@ -140,9 +140,8 @@ class Agent:
         self._cur_depth = 0  # nesting level of the running loop (0 = main agent)
         self.swarm = swarm  # list of {url, model}
         self.swarm_up = swarm_up  # live availability dict (mutated by the background check)
-        # N253: rebuild the delegate/consult descriptions with the current status
-        # right before the main model sees the tool list (per-step guard in necro.py
-        # makes this free when nothing changed)
+        # rebuild delegate/consult descriptions with live status before the
+        # model sees the tool list (per-step guard makes this free when unchanged)
         self._swarm_refresh = swarm_refresh or (lambda: None)
         self.agents_md = agents_md
         self.agents_md_path = agents_md_path
@@ -277,7 +276,7 @@ class Agent:
         a delegate can take minutes, the user must see the session is working."""
         t0 = time.monotonic()
         msgs = [{"role": "system", "content": sysp}, {"role": "user", "content": task}]
-        self._cur_depth += 1  # nesting level for nested delegate (N236)
+        self._cur_depth += 1  # nesting level for nested delegate
         # the endpoint this loop runs on: a sub-agent must not consult/delegate
         # back into itself (same url+model = asking the same model with less context)
         prev_ep, self._cur_ep = self._cur_ep, (base, model)
@@ -321,7 +320,7 @@ class Agent:
         """Run a sub-agent loop on a swarm agent (own context, same tools, max 10 steps).
         if the swarm agent fails mid-run (network, server crash), the main agent
         takes over the task itself instead of returning an error.
-        depth = nesting level (1 = direct delegate from the main agent); N236."""
+        depth = nesting level (1 = direct delegate from the main agent)."""
         def log(t):
             if blk is not None:
                 self.app.append(blk, "\n" + t)
@@ -490,7 +489,7 @@ class Agent:
                 msgs[i] = {"role": "user", "content": text}
 
     def stream(self, tools=None):
-        self._swarm_refresh()  # N253: delegate/consult descriptions carry the live status
+        self._swarm_refresh()  # delegate/consult descriptions carry the live status
         # one-shot image injection: push, request, settle - the settle runs even
         # when the turn is aborted, so no base64 ever outlives one request
         img_msgs = self._push_images()

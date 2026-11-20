@@ -48,7 +48,7 @@ def delegate_stats(items, fallbacks=0, subagent_steps=0, sub_delegates=0):
     sub_delegates}. items = (name, result, ms) triples; calls = delegate/consult calls.
     fallbacks = takeovers (swarm agent died, main agent took over - the quality signal);
     subagent_steps = total sub-agent loop steps (work volume); sub_delegates = nested
-    delegate calls inside sub-agents (N236, cost visibility)."""
+    delegate calls inside sub-agents (cost visibility)."""
     d = [i for i in items if i[0] in ("delegate", "consult")]
     return {"calls": len(d), "ms": sum(ms for _, _, ms in d),
             "fallbacks": fallbacks, "subagent_steps": subagent_steps,

@@ -5,11 +5,10 @@ user message as:
     {peer_tag} [{frm}]
     {task}
 
-The [frm] prefix alone carries the sibling context (N234 added a redundant
-'Act as sibling of {frm}' line that duplicated the sender-side task prefix and
-was removed in N237). peer_tag stays line 1 for UI detection. frm is the DIRECT
-caller (the sibling this turn is for) - no original-sender tracking. The task
-text itself must stay intact (it is the payload)."""
+The [frm] prefix alone carries the sibling context (an earlier redundant
+'Act as sibling of {frm}' line was removed). peer_tag stays line 1 for UI
+detection. frm is the DIRECT caller (the sibling this turn is for) - no
+original-sender tracking. The task text itself must stay intact (payload)."""
 import json
 import threading
 import time

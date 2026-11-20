@@ -75,7 +75,7 @@ def test_poll_tg_no_tg_is_noop(monkeypatch):
 
 
 # ---------------------------------------------------------------------------
-# N173 (reverted): '/' is a plain character again; popup close stays generic
+# '/' is a plain character; popup close stays generic
 # ---------------------------------------------------------------------------
 def _app():
     import necro

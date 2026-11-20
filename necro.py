@@ -264,8 +264,8 @@ swarm_up = {}
 
 def _swarm_check(app):
     """Swarm availability loop (background): marks the UI dirty on status changes
-    and refreshes the delegate/consult tool descriptions (N253) so the model sees
-    the live status in the tool list."""
+    and refreshes the delegate/consult tool descriptions so the model sees the
+    live status in the tool list."""
     def on_change(up):
         swarm_up.clear()
         swarm_up.update(up)
@@ -345,8 +345,8 @@ TOOLS = [
          path="Image file path"),
 ]
 # delegate/consult descriptions end with the agent list; the list is rebuilt on
-# every swarm status flip (N253) - the prefix stays fixed so the rebuild is a
-# single string concat.
+# every swarm status flip - the prefix stays fixed so the rebuild is a single
+# string concat.
 _DELEGATE_PREFIX = ("Hand a self-contained task to a swarm agent (separate model on its own server). It runs its own "
                     "tool loop (bash, read_file, ...) in the same working dir and returns the result. It does NOT see "
                     "this conversation - include all needed context in the task. Use for work that can be delegated. "
@@ -366,7 +366,7 @@ _swarm_refresh_sig = None  # last built agent list (change guard, see swarm_tool
 
 
 def swarm_tool_refresh():
-    """Rebuild the delegate/consult agent list with the live status tags (N253).
+    """Rebuild the delegate/consult agent list with the live status tags.
     Called from the background check on every status flip and once per agent step
     (turn.py) - the guard makes the per-step call free when nothing changed."""
     global _swarm_refresh_sig

@@ -1,4 +1,4 @@
-"""N226 parent-child peering: a source must not address a grandchild directly.
+"""Parent-child peering: a source must not address a grandchild directly.
 When my child X calls Y, X claims Y at its parent (/api/claim); the parent
 excludes Y from its peer list (tool description + _tool_peer) until the claim
 is released (Y's turn done) or goes stale (crashed claimer, TTL)."""

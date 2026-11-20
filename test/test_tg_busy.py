@@ -108,8 +108,8 @@ def test_milestone_not_below_20_steps(monkeypatch):
 
 class _GatedAgent:
     """Agent that blocks on a per-call release event (keyed by (turn, step)) -
-    used to queue a prompt while the turn is still running (N216). The test
-    sets release[(turn, step)] to an Event and releases it when it wants that
+    used to queue a prompt while the turn is still running. The test sets
+    release[(turn, step)] to an Event and releases it when it wants that
     particular stream() call to proceed, so both turns can be held independently."""
 
     def __init__(self):

@@ -1,6 +1,6 @@
-"""process-wide file lock (fcntl.flock) - two PROCESSES doing
-read-modify-write on the same file must not lose updates (the N204 race,
-but across processes). Also: timeout, crash-release, lock file location."""
+"""Process-wide file lock (fcntl.flock) - two PROCESSES doing
+read-modify-write on the same file must not lose updates.
+Also: timeout, crash-release, lock file location."""
 import multiprocessing
 import os
 import signal
@@ -49,7 +49,7 @@ def test_two_processes_no_lost_update(tmp_path):
 def test_intra_process_threads_serialized(tmp_path):
     """flock ALONE serializes within ONE process: each call opens its own FD and
     flock is per-FD, so threads block on each other. This is the basis for
-    removing the redundant threading.Lock (io.tools._write_lock, N204)."""
+    removing the redundant threading.Lock (io.tools._write_lock)."""
     p = str(tmp_path / "counter")
     open(p, "w").write("0")
     N = 5

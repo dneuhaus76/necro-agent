@@ -1,4 +1,4 @@
-"""N253: agents_str shows the live swarm status in the tool descriptions
+"""agents_str shows the live swarm status in the tool descriptions
 ([on]/[off]/[?]) so the model sees an offline agent before it picks it.
 Also covers the tool-description rebuild (necro.swarm_tool_refresh) and its
 change guard."""

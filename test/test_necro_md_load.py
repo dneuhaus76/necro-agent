@@ -1,10 +1,10 @@
 """NECRO.md (project instructions, incl. the Peering & Consultation rules) is
 loaded and appended to the SYSTEM prompt.
 
-N227 originally tested NECROMANCER.md as a separate file; commit d24e7a2 merged
-it into NECRO.md, so the peering rules now live in NECRO.md and this test checks
+Originally tested NECROMANCER.md as a separate file; commit d24e7a2 merged it
+into NECRO.md, so the peering rules now live in NECRO.md and this test checks
 that NECRO.md's content reaches the SYSTEM prompt (not a Waise: present but not
-effective). Optional – if the file is absent in the cwd, nothing to assert."""
+effective). Optional - if the file is absent in the cwd, nothing to assert."""
 import necro
 
 

@@ -1,7 +1,7 @@
 """a peer turn that ends without a reply must tell the PARENT why, not just
 '(no output)'. Two causes used to be indistinguishable:
 
-  1. a clean reasoning-only end (N232) - no content, no calls, no error
+  1. a clean reasoning-only end - no content, no calls, no error
   2. an abort (watchdog timeout, stagnation, exception) - no new assistant msg
 
 do_POST now returns '(aborted: <reason>)' when the turn set _last_turn_error and
@@ -83,7 +83,7 @@ def test_do_post_reports_abort_reason(tmp_path, monkeypatch):
 
 
 def test_do_post_clean_no_output(tmp_path, monkeypatch):
-    """a clean reasoning-only end (no error) -> '(no output)' (N232 behaviour kept)."""
+    """a clean reasoning-only end (no error) -> '(no output)'."""
     api_mod, p, app = _fixture(tmp_path, monkeypatch)
     app.turn_error = None
     app.reply = None

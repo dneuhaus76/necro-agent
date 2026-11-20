@@ -1,4 +1,4 @@
-"""N251: the model lookup must support both routes a provider may offer.
+"""The model lookup must support both routes a provider may offer.
 
 OpenAI answers a single model on GET /v1/models/<id>; OpenRouter answers on
 GET /api/v1/model/<id> (singular) and publishes the window as `context_length`.

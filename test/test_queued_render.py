@@ -1,5 +1,5 @@
 """queued prompt format: head line '⏳ queued' (MUTED, no prompt marker) +
-indented body '  ↳ <text>' (N257). The head line is built from the SSOT
+indented body '  ↳ <text>'. The head line is built from the SSOT
 (palette.EMOJI['queued']) via necro.QUEUED_TAG - the same override path as
 every other tool head (cfg 'tool_emoji')."""
 import re

@@ -46,7 +46,7 @@ def agents_str(swarm, up=None):
     """Agent list for tool descriptions: name + url (unique identity), so the model can
     pick the right agent and see which server it runs on. Duplicate names are shown as
     'name@host' - the only unambiguous spelling (see find).
-    up = optional live availability {(url, model): bool} (N253): each agent gets a
+    up = optional live availability {(url, model): bool}: each agent gets a
     ' [on]'/' [off]'/' [?]' tag so the model sees the status in the tool list and
     only picks an offline agent on purpose."""
     dup = {n for n, c in Counter(a["model"] for a in swarm).items() if c > 1}

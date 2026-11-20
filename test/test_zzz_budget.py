@@ -3,9 +3,9 @@ driften.
 
 Der Budget (AGENTS.md: "Smoke tests < 5 s") war seit Session 76 still verletzt
 (8.69 s, Drift durch Peer-Queue-/Watchdog-Sleeps). Dieses Gate macht die Drift
-*sichtbar* (fail) statt sie nur im Plan zu notieren. Schwellwert 5.0 s (N229):
+*sichtbar* (fail) statt sie nur im Plan zu notieren. Schwellwert 5.0 s:
 der urspruengliche 5 s-Budget ist jetzt wieder erreicht (Suite 4.4 s, Gate
-inkl. Collection-Overhead ~4.5 s) – jede weitere Drift scheitert hier.
+inkl. Collection-Overhead ~4.5 s) - jede weitere Drift scheitert hier.
 Optimierungen: Watchdog-Floor max(1,...) -> max(0.2, float(...)) (budget_caps
 1.0 s -> 0.2 s) + Peer-Sleeps reduziert (peer_busy 0.3->0.15 s, peer_queue
 0.1->0.05 s).
@@ -38,5 +38,5 @@ def test_suite_within_budget():
     elapsed = time.monotonic() - _T0
     assert elapsed < BUDGET_S, (
         f"Smoke-Suite over budget: {elapsed:.2f}s >= {BUDGET_S}s. "
-        f"Peer-Sleeps mocken oder auslagern (s. N228)."
+        f"Peer-Sleeps mocken oder auslagern."
     )

@@ -297,10 +297,9 @@ class PeerAPI:
             # time; no qsize() check needed (that would deadlock with 2+ items).
             while self.app.busy:
                 time.sleep(0.2)
-            # the [frm] prefix alone carries the sibling context (N234 added a
-            # redundant 'Act as sibling' line that duplicated the sender-side task
-            # prefix). frm is the DIRECT caller (the sibling this turn is for); no
-            # original-sender tracking needed. peer_tag stays line 1 for UI detection.
+            # the [frm] prefix alone carries the sibling context. frm is the
+            # DIRECT caller (the sibling this turn is for); no original-sender
+            # tracking needed. peer_tag stays line 1 for UI detection.
             self.app.add("user", f"{self.app.peer_tag} [{frm}]\n{task}")
             self.app.db_sync()
             self.app.stop.clear()

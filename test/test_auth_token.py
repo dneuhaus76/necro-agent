@@ -64,7 +64,7 @@ def test_open_conn_sends_bearer_header():
         r.read()
         conn.close()
         assert seen["auth"] == "Bearer sekret"
-        # without a token: no Authorization header at all (optional, N174)
+        # without a token: no Authorization header at all (optional)
         conn, r = inference.open_conn(base, {"model": "m"}, timeout=5)
         r.read()
         conn.close()

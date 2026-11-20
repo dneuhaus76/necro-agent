@@ -76,7 +76,7 @@ class TurnMixin:
                     raise TimeoutError(f"turn timeout after {TURN_TIMEOUT_S} s (NECRO_TURN_TIMEOUT_S)")
                 if REMOTE:  # the peer tool only exists in remote mode - don't glob
                     peer_refresh()  # /tmp + liveness-check siblings for a tool that is not registered
-                swarm_tool_refresh()  # N253: delegate/consult descriptions show the live swarm status
+                swarm_tool_refresh()  # delegate/consult descriptions show live swarm status
                 self.agent.compact()
                 # peer turn: dynamic toolset - peer tool only while
                 # hops < PEER_MAX_HOPS, delegate/consult only when PEER_TURN_SUBAGENTS

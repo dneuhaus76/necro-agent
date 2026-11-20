@@ -67,7 +67,7 @@ def test_recall_body_hidden_without_thinking(env):
 
 
 def test_recall_body_independent_of_tools_toggle(env):
-    """showing recall must not depend on ^o (show_tools) - that was the N244 bug."""
+    """showing recall must not depend on ^o (show_tools)."""
     app = _app(env, think=True)
     app.show_tools = False
     assert "frage nach dem plan" in _plain(app.render(env.Block("recall", "recall  p\n" + _hits()), 80))
