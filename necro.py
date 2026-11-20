@@ -219,14 +219,7 @@ TOOL_EMOJI = dict(_palette.EMOJI)
 if isinstance(CFG.get("tool_emoji"), dict):
     TOOL_EMOJI.update({k: v for k, v in CFG["tool_emoji"].items() if isinstance(v, str)})
 PEER_TAG = TOOL_EMOJI["peer"] + " peer"  # peer-line prefix (detection + Peer-API); default via SSOT (palette.EMOJI), cfg 'tool_emoji' overrides
-QUEUED_LABEL = "⏳ queued"  # first line of a queued prompt block (detection + render)
-def queued_block_text(t):
-    """The queued prompt block text: label line + body indented with '↳ '.
-
-    The first line is the detection marker for the view layer; the body keeps
-    the user's text on its own line, indented two columns with a hook prefix."""
-    return f"{QUEUED_LABEL}\n  ↳ {t}"
-QUEUED_TAG = TOOL_EMOJI["queued"] + " queued"  # queued-prompt head line (view.py renders it in MUTED)
+QUEUED_TAG = TOOL_EMOJI["queued"] + " queued"  # queued-prompt head line (detection + render; view.py paints it MUTED)
 from modules.ui.render import MUTED, TELEGRAM, ACCENT  # noqa: E402
 # DB lives in data/ (WAL mode creates -wal/-shm side files that would clutter the project root)
 DB_PATH = Path(os.environ.get("NECRO_DB", str(Path(__file__).resolve().parent / "data" / "necro.db")))  # per instance override
