@@ -8,7 +8,7 @@ Structure: `modules/core/` (pure logic), `modules/ui/` (rendering/sub-agent), `m
 
 | Module | Purpose | Public API | Dependencies |
 |--------|---------|------------|--------------|
-| core.palette | Central color palette (single source of truth), cfg overrides (role -> index 0-255), tool-emoji defaults; `./necro.py --colors` prints the role table | `PALETTE, ROLE_DOC, EMOJI, ROLES, resolve(overrides), is_index, table` | none |
+| core.palette | Central color palette (single source of truth), cfg overrides (role -> index 0-255), tool-emoji defaults (incl. non-tool heads: thinking, queued); `./necro.py --colors` prints the role table | `PALETTE, ROLE_DOC, EMOJI, ROLES, resolve(overrides), is_index, table` | none |
 | core.config | Reads necro.cfg (JSON), validates keys and types | `validate(cfg)` | core.palette |
 | core.context | Context management (trimming, tool stats) | `trim_tool_results, under_after_trim, tool_stats, delegate_stats, tool_detail` | none |
 | core.filelock | Cross-process file lock (flock on a sidecar `.lock` file) | `file_lock(path, timeout)` (contextmanager) | fcntl, contextlib |

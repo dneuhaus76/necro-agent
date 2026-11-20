@@ -58,7 +58,8 @@ class TurnMixin:
                     t_steps = self.step  # trace this turn's step count (the new turn resets self.step)
                     self.busy = False  # submit() must start a new turn, not re-queue
                     if self._queued_block is not None:  # the prompt runs NOW, not "after the turn"
-                        self._queued_block.text = "(Started early at the step boundary)\n" + t
+                        # same shape as the queued head line: marker + indented prompt body
+                        self._queued_block.text = "(started early at the step boundary)\n  ↳ " + t
                         self._queued_block = None
                     threading.Thread(target=self.submit, args=(t,), daemon=True).start()
                     # wait until the new turn has actually started (turns incremented)

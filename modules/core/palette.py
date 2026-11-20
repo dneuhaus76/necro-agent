@@ -42,6 +42,7 @@ EMOJI = {  # tool head symbols (cfg 'tool_emoji' overrides); "▸" for unknown t
     "bash": "🦴", "edit_file": "✒️", "write_file": "✒️", "read_file": "📓",
     "consult": "🕷️", "delegate": "🕷️", "recall": "🧠", "peer": "💀", "grep": "🔍",
     "look": "🖼", "thinking": "🧠",  # thinking-line prefix (not a tool head)
+    "queued": "⏳",  # queued-prompt head line (not a tool head)
 }
 ROLES = frozenset(PALETTE)
 def is_index(value):

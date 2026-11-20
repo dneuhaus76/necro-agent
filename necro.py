@@ -3,7 +3,7 @@
 import codecs, json, os, re, select, signal, socket
 import sys, termios, threading, time, tty
 from pathlib import Path
-VERSION = "0.1.046"  # format: MAJOR.MINOR.PATCH (PATCH 3-stellig, 0-gepaddet)
+VERSION = "0.1.047"  # format: MAJOR.MINOR.PATCH (PATCH 3-stellig, 0-gepaddet)
 def load_cfg():
     """necro.cfg (JSON) from cwd, then from the script dir; env vars take precedence."""
     for d in (Path.cwd(), Path(__file__).resolve().parent):
@@ -219,6 +219,14 @@ TOOL_EMOJI = dict(_palette.EMOJI)
 if isinstance(CFG.get("tool_emoji"), dict):
     TOOL_EMOJI.update({k: v for k, v in CFG["tool_emoji"].items() if isinstance(v, str)})
 PEER_TAG = TOOL_EMOJI["peer"] + " peer"  # peer-line prefix (detection + Peer-API); default via SSOT (palette.EMOJI), cfg 'tool_emoji' overrides
+QUEUED_LABEL = "⏳ queued"  # first line of a queued prompt block (detection + render)
+def queued_block_text(t):
+    """The queued prompt block text: label line + body indented with '↳ '.
+
+    The first line is the detection marker for the view layer; the body keeps
+    the user's text on its own line, indented two columns with a hook prefix."""
+    return f"{QUEUED_LABEL}\n  ↳ {t}"
+QUEUED_TAG = TOOL_EMOJI["queued"] + " queued"  # queued-prompt head line (view.py renders it in MUTED)
 from modules.ui.render import MUTED, TELEGRAM, ACCENT  # noqa: E402
 # DB lives in data/ (WAL mode creates -wal/-shm side files that would clutter the project root)
 DB_PATH = Path(os.environ.get("NECRO_DB", str(Path(__file__).resolve().parent / "data" / "necro.db")))  # per instance override
@@ -456,7 +464,7 @@ _turn_cfg(TURN_MAX_STEPS=TURN_MAX_STEPS, SESSION_MAX_TURNS=SESSION_MAX_TURNS, TU
           PEER_MAX_HOPS=PEER_MAX_HOPS, PEER_TURN_SUBAGENTS=PEER_TURN_SUBAGENTS,
           peer_refresh=peer_refresh, peer_turn_tools=peer_turn_tools)
 _view_cfg(VERSION=VERSION, BASE_URL=BASE_URL, TURN_MAX_STEPS=TURN_MAX_STEPS, SPINNER=SPINNER, MARK_USER=MARK_USER,
-          MARK_TOOL=MARK_TOOL, TOOL_EMOJI=TOOL_EMOJI, PEER_TAG=PEER_TAG,
+          MARK_TOOL=MARK_TOOL, TOOL_EMOJI=TOOL_EMOJI, PEER_TAG=PEER_TAG, QUEUED_TAG=QUEUED_TAG,
           SWARM=SWARM, swarm_up=swarm_up)
 from modules.ui.keys import KeyHandler  # key handling (mixin)
 
@@ -718,7 +726,8 @@ class App(KeyHandler, TurnMixin, ViewMixin):
             if self._queued:  # a queued prompt already pending: replace it
                 self.cancel_queued()
             self._queued_text = t
-            self._queued_block = self.add("user", f"(Queued - runs after the current turn)\n{t}")
+            # queued head line (QUEUED_TAG, rendered MUTED by view.py) + indented prompt body
+            self._queued_block = self.add("user", f"{QUEUED_TAG}\n  ↳ {t}")
             self._queued = True  # Enter was pressed: resubmit after the turn (F2)
             self.buf, self.cur, self.tab_hint, self.menu = "", 0, "", None
             return

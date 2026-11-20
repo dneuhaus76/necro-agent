@@ -35,10 +35,11 @@ class ViewMixin:
             lines_t = t.split("\n")
             is_peer = lines_t[0].startswith(PEER_TAG)
             is_tg = lines_t[0].startswith("[telegram")
+            is_queued = lines_t[0].startswith(QUEUED_TAG)  # queued head line: no prompt marker, muted
             for n, ln in enumerate(lines_t):
                 for j, l in enumerate(wrap_segs([(ln, "")], w - 2)):
-                    sym = "" if (n == j == 0 and is_peer) else (f"\x1b[0;1;m{MARK_USER} " if n == j == 0 else "  ")
-                    base = ACCENT if is_peer else (TELEGRAM if is_tg else USER)  # whole TG block in its color
+                    sym = "" if (n == j == 0 and (is_peer or is_queued)) else (f"\x1b[0;1;m{MARK_USER} " if n == j == 0 else "  ")
+                    base = ACCENT if is_peer else (TELEGRAM if is_tg else (MUTED if is_queued else USER))
                     sym_s = f"\x1b[0;{base}m{sym}\x1b[0m" if sym.strip() else sym
                     L.append(sym_s + emit(l, base))
         elif k == "agent":
