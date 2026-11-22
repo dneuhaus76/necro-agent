@@ -1,18 +1,11 @@
 """Key handling: key dispatch, TAB completion, history navigation,
-CSI sequences, mouse mode, raw input feed.
+CSI sequences, raw input feed.
 
 Mixin for the App class (necro.py) - pure logic, no TUI draw calls, so it
 stays in the ui layer with no dependencies beyond the stdlib (layer rule:
 ui imports only core.palette).
 """
 import os, re, shutil, time
-
-# ?1000 = base mouse mode (wheel + clicks), ?1006 = SGR encoding. Both are
-# required: tmux 3.5a only forwards the wheel to the app when a base mode is set
-# (mouse_any_flag checks 1000/1002/1003, not 1006) - otherwise the wheel falls
-# into tmux copy-mode (scrollback = "command history") instead of the window content
-MOUSE_ON = b"\x1b[?1000h\x1b[?1006h"
-MOUSE_OFF = b"\x1b[?1000l\x1b[?1006l"
 
 
 class KeyHandler:
@@ -42,21 +35,6 @@ class KeyHandler:
             self.show_tools = not self.show_tools
         elif c == "\x18":
             self.show_edits = not self.show_edits
-        elif c == "\x01":
-            self.cur = 0
-        elif c == "\x05":
-            self.cur = len(b)
-        elif c == "\x0b":
-            self.buf = b[:cur]
-        elif c == "\x15":
-            self.buf, self.cur = b[cur:], 0
-        elif c == "\x17":
-            j = cur
-            while j and b[j - 1] == " ":
-                j -= 1
-            while j and b[j - 1] != " ":
-                j -= 1
-            self.buf, self.cur = b[:j] + b[cur:], j
         elif c == "\x09":
             self.tab_complete()
         elif c >= " ":
@@ -108,13 +86,15 @@ class KeyHandler:
         if not word:
             return
         if word.startswith("/") and word.count("/") == 1:  # internal command
-            cmds = ("/help", "/quit", "/clear", "/new", "/model", "/cd", "/review", "/test", "/plan")
+            cmds = ("/help", "/status", "/quit", "/clear", "/new", "/model", "/cd", "/review", "/test", "/plan")
             self._tab_apply([c for c in cmds if c.startswith(word)], "", word, start, cur, b, single_extra=" ")
             return
         d, name = os.path.split(word)
         d = d or "."
         try:
-            entries = [e for e in os.listdir(d) if not e.startswith(".")]
+            # .lock files are 0-byte flock artifacts (file_lock), not real user
+            # files - exclude them so TAB completes to the data file, not the lock.
+            entries = [e for e in os.listdir(d) if not e.startswith(".") and not e.endswith(".lock")]
         except OSError:
             return  # unreadable dir: leave the word alone
         cands = [e for e in entries if e.startswith(name)]
@@ -125,20 +105,12 @@ class KeyHandler:
         single_extra = "/" if len(cands) == 1 and os.path.isdir(os.path.join(d, cands[0])) else ""
         self._tab_apply(cands, typed_dir, name, start, cur, b, single_extra)
     def hist_nav(self, up):
-        """Arrow up/down browses the prompt history (terminal-like). A user-typed
-        line blocks navigation; a LOADED history entry can be walked further (the old
-        'if self.buf' guard stopped the walk after one step). Returns True when an entry was
-        loaded, False when the caller should scroll."""
+        """Arrow up/down walks the prompt history (terminal-like). Up starts from
+        the newest entry (even over a user-typed line - the user asked for the
+        arrows to be history-only, no content scroll); Down walks back to the
+        present. Returns True when an entry was loaded, False at a boundary."""
         if not self.history:
             return False
-        # a LOADED history entry can be walked further; but if the buffer
-        # no longer matches the loaded entry, the user has typed new text -> Up must
-        # start the walk from the newest entry (before: _hist_i stayed at len(history)
-        # after submit, so Up did nothing and a Down press was needed first)
-        if self._hist_i < len(self.history) and self.buf != self.history[self._hist_i]:
-            self._hist_i = len(self.history)
-        if self.buf and self._hist_i >= len(self.history):
-            return False  # user-typed text (no history entry loaded): keep it
         i = max(0, min(self._hist_i + (-1 if up else 1), len(self.history)))
         if i == self._hist_i:
             return False
@@ -146,16 +118,25 @@ class KeyHandler:
         self.buf = self.history[i] if i < len(self.history) else ""  # i=len = present, i=len-1 = newest
         self.cur = len(self.buf)
         return True
+    WHEEL_LINES = 3  # lines per wheel notch (terminal convention)
+    def mouse(self, b, press):
+        """Mouse report (button code b, press/release) - only the wheel acts:
+        it scrolls the content area, so the transcript is reachable without
+        touching the prompt history (arrows stay history-only)."""
+        if not press or not b & 64:  # releases and clicks are ignored; bit 6 = wheel
+            return
+        if b & 1:  # wheel down: towards the present
+            self.scroll = max(0, self.scroll - self.WHEEL_LINES)
+        else:  # wheel up: back into the transcript (draw() clamps to the top)
+            self.scroll += self.WHEEL_LINES
     def csi(self, p, f):
         # one page = the visible content area (H - 9: 2 header + 1 separator +
         # 6 footer lines); H - 5 scrolled 4 lines past the viewport per press
         page = max(shutil.get_terminal_size((80, 24)).lines - 9, 1)
         if f == "A":
-            if not self.hist_nav(True):
-                self.scroll += 3
+            self.hist_nav(True)  # arrows = history only; content scroll is PgUp/PgDn/wheel
         elif f == "B":
-            if not self.hist_nav(False):
-                self.scroll = max(0, self.scroll - 3)
+            self.hist_nav(False)
         elif f == "C":
             if self.menu and len(self.menu) > 1:  # popup open: arrows scroll the menu
                 self.menu_sel = (self.menu_sel + 1) % len(self.menu)
@@ -176,21 +157,6 @@ class KeyHandler:
             self.scroll = max(0, self.scroll - page)
         elif f == "~" and p == "3":
             self.buf = self.buf[:self.cur] + self.buf[self.cur + 1:]
-        elif f == "~" and p == "24":  # F12: toggle mouse mode
-            self.toggle_mouse()
-    def toggle_mouse(self):
-        # with ?1000 on, the app swallows every mouse event (drag-select included),
-        # so the terminal's native selection + copy is dead. F12 drops the base mode:
-        # the terminal selects/copies natively (works inside tmux); F12 restores the
-        # in-app wheel scroll.
-        self.mouse = not self.mouse
-        try:
-            os.write(1, MOUSE_ON if self.mouse else MOUSE_OFF)
-        except OSError:
-            pass  # dead terminal (EPIPE): the main loop notices on the next read
-        self.tab_hint = ("mouse: on (wheel scroll)" if self.mouse
-                         else "mouse: off (select + copy, F12 to revert)")
-        self.dirty = True
     def feed(self, s):
         self.rx += s
         self.rx_time = time.time()
@@ -206,16 +172,20 @@ class KeyHandler:
                     return
                 self.ins(r[6:e].replace("\r\n", "\n").replace("\r", "\n").replace("\t", "    "))
                 self.rx = r[e + 6:]
-            elif r.startswith("\x1b[<"):  # SGR mouse: the wheel scrolls the
-                m = re.match(r"\x1b\[<(\d+);(\d+);(\d+)([Mm])", r)  # in-app history (same as
-                if not m:  # Up/Down); the alt screen has no terminal scrollback to
-                    return  # forward SU/Sd to the terminal (that only shifted the display)
-                btn, _, _, rel = m.groups()
+            elif r.startswith("\x1b[<"):  # SGR mouse report (1006): <b;x;yM/m
+                m = re.match(r"\x1b\[<(\d+);(\d+);(\d+)([Mm])", r)
+                if not m:
+                    if len(r) < 16:  # incomplete report: wait for the rest
+                        return
+                    self.rx = r[1:]  # malformed: drop the ESC, keep parsing
+                    continue
+                self.mouse(int(m[1]), m[4] == "M")
                 self.rx = r[m.end():]
-                if rel == "M" and btn in ("64", "65"):  # wheel release: 3 lines per notch
-                    self.scroll += 3 if btn == "64" else -3
-                    self.scroll = max(0, self.scroll)  # clamped upper bound in draw()
-                    self.dirty = True
+            elif r.startswith("\x1b[M"):  # legacy X10 report: 3 offset bytes
+                if len(r) < 6:
+                    return
+                self.mouse(ord(r[3]) - 32, (ord(r[3]) - 32) & 3 != 3)  # button 3 = release
+                self.rx = r[6:]
             elif len(r) == 1:
                 return
             elif r[1] in "[O":

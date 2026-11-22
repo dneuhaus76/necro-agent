@@ -1,16 +1,17 @@
 # NECRO – TUI and Rendering
 
-The terminal UI lives in `necro.py` (App class, `draw()`/`build()`/`render()`)
-plus two modules: `modules/ui/keys.py` (input handling, mixin) and
-`modules/ui/render.py` (pure text/Markdown rendering functions).
+The App class is the composition root in `necro.py`. Three mixins/modules carry
+the work: `modules/ui/view.py` (`draw()`, `build()`, `render()` - the screen
+state and the incremental-draw caches), `modules/ui/keys.py` (input handling)
+and `modules/ui/render.py` (pure text/Markdown functions, no App state).
+
+The view reads its settings (version, markers, spinner, swarm list) from
+`self.cfg`, a `SimpleNamespace` that `necro.py` builds once and binds as a
+class attribute on `App`. No module global is written at runtime.
 
 ## Terminal Setup
 
 - **Alternate screen** (`?1049h`), **raw mode**, **bracketed paste** (`?2004h`).
-- **SGR mouse** (`?1000h` + `?1006h`) – the wheel scrolls the in-app content
-  area instead of the terminal/tmux scrollback. F12 toggles mouse mode off
-  for terminal-native select/copy (with `?1000` on, the app swallows every
-  mouse event, drag-select included).
 - **Cursor shape**: steady underline (`DECSCUSR`, `\x1b[4 q`) instead of the
   default block; restored on exit.
 - Input is decoded incrementally (UTF-8, `replace`); a pending lone ESC is
@@ -19,7 +20,7 @@ plus two modules: `modules/ui/keys.py` (input handling, mixin) and
 ## Screen Layout
 
 ```
-row 1:  header 1  (skull + version | model · think:… · baseurl | step counter)
+row 1:  header 1  (skull + version | model · think:… · base_url | step counter)
 row 2:  header 2  (/help hint)
 row 3:  ─ separator ─
 rows 4..ch:  content (blocks, scrollable viewport)
@@ -34,18 +35,24 @@ y+4+n:  status line (left: ctx % / window; right: scroll + swarm on/off)
 `ch` (content height) = `H - 9 - (n_in - 1)` – wrapped input lines take room
 from the content area.
 
+Header 1 shows `think:<state>` from the server, not from the toggle: the
+probe reads the launch args (`--reasoning`, `--reasoning-budget`,
+`--reasoning-effort`). A server that disables reasoning wins, because it
+decides what really happens. When the `^t` toggle and the server disagree,
+both are shown – `think:on/off` means requested `on`, server `off`.
+
 ## Blocks
 
 `App.blocks` is an ordered list of `Block(kind, text, color)`. Kinds:
 
 | Kind | Rendering |
 |---|---|
-| `user` | `›` prefix, CHOCOLATE; `[telegram:…]` blocks in TELEGRAM color; peer lines (`💀 peer`) in EMBLEM without the `›` |
-| `agent` | Markdown (`md_lines`), GREY |
+| `user` | `›` prefix, USER; `[telegram:…]` blocks in TELEGRAM color; peer lines (`💀 peer`) in ACCENT without the `›` |
+| `agent` | Markdown (`md_lines`), TEXT |
 | `think` | dim, `┊ ` gutter, italic; hidden behind the ^T toggle (collapsed to one `🧠 thinking…` line) |
 | `tool` | emoji head (cfg `tool_emoji`, default `›`); body behind the ^O toggle; edit diffs flush left with `-`/`+` styling; `recall` gets a compact italic `recall…` head |
-| `pre` | preformatted (emblem), no wrap, EMBLEM |
-| `info` / `error` | DARK / RED (or a per-block color override) |
+| `pre` | preformatted (emblem), no wrap, ACCENT |
+| `info` / `error` | MUTED / ERROR (or a per-block color override) |
 
 Blocks are rendered with a **cache key** `(width, len(text), toggles, color)`
 – unchanged blocks skip re-rendering.
@@ -83,36 +90,71 @@ selection and scrollback survive.
 
 - `self.scroll` = lines anchored above the viewport; new lines keep the view
   anchored (`scroll += tot - last_tot`), clamped to `[0, tot - ch]`.
-- Wheel / PgUp / PgDn / arrow keys (when no history entry is loaded) adjust
-  it. One page = the visible content area.
+- PgUp / PgDn adjust it. One page = the visible content area.
+- **Mouse wheel** (SGR mouse mode `1000+1006`): 3 lines per notch
+  (`WHEEL_LINES`), so the transcript is reachable without a keyboard.
 
 ## Input Handling (modules/ui/keys.py)
 
-- **Key dispatch** (`key()`): control keys (`^a/^e/^w/^k/^u/^c/^d`), toggles
-  (`^t` thinking, `^o` tools, `^x` edits), F12 mouse, ESC abort/close menu.
+- **Key dispatch** (`key()`): control keys (`^c` clear/abort, `^d` quit),
+  toggles (`^t` thinking, `^o` tools, `^x` edits), ESC abort/close menu.
 - **TAB completion** (`tab_complete`): `/commands` (single slash) and file
   names; unique directory gets a trailing `/`; multiple candidates -> popup
   menu + cycling (longest common prefix first).
 - **History navigation** (Up/Down): terminal-like; a user-typed line blocks
   the walk, a loaded entry can be walked further.
-- **CSI parsing** in `feed()`: bracketed paste, SGR mouse wheel, arrows,
-  Home/End, PgUp/PgDn, F-keys, Alt+Enter (newline).
+- **CSI parsing** in `feed()`: bracketed paste, arrows, Home/End, PgUp/PgDn,
+  F-keys, Alt+Enter (newline).
 
 ## Palette (modules/core/palette.py)
 
 Single Source of Truth for all colors (256-color SGR) and tool emojis.
-`resolve(overrides)` applies cfg `colors` (role -> 0-255) at startup and
-rebuilds the SGR constants; the named colors (`CHOCOLATE`, `GREY`, `DARK`,
-`RED`, `TELEGRAM`, `EMBLEM`, …) are imported **after** `set_palette`, so they
-reflect the overrides. Roles are validated against `ROLES` in
-`modules/core/config.py`.
+**One role = one part of the screen** — the role name says what it colors, so
+`cfg 'colors'` is readable. The help prints itself:
+
+```
+$ ./necro.py --colors
+cfg 'colors' = role -> 256-color index (0-255). Defaults:
+  user         216  user text, input line, prompt marker
+  text         244  agent answer text (markdown body)
+  accent       106  header title, emblem, important tool heads, online swarm
+  muted        240  think/tool detail lines, separators, secondary text
+  error        167  error blocks and error text
+  telegram      38  telegram info line
+  panel_bg     236  background of header, status line and code blocks
+  panel_text   255  header and cwd text on the panel
+  code_text    252  text inside code blocks
+  edit_text    232  text on edit diff lines
+  edit_del_bg  216  background of removed lines in an edit diff
+  edit_add_bg  106  background of added lines in an edit diff
+```
+
+Same table without a terminal: `python3 -m modules.core.palette`.
+
+`resolve(overrides)` applies cfg `colors` (role -> index 0-255) at startup and
+rebuilds the SGR constants. `set_palette` runs **before** the named constants
+(`USER`, `TEXT`, `ACCENT`, `MUTED`, `ERROR`, `TELEGRAM`) are imported, so they
+reflect the overrides. Roles and values are validated in
+`modules/core/config.py`; `_doc_colors` in `necro.cfg` carries the same table
+as a comment, so the help sits next to the setting.
 
 ## Key Reference (shown by `/help`)
 
 ```
-^t thinking · ^o tools · ^x edits · F12 mouse (wheel / select+copy)
-↑/↓ history · PgUp/PgDn/wheel scroll · Alt+Enter newline
-^a/^e line start/end · ^w word back · ^k cut to end · ^u cut to start
+^t thinking · ^o tools · ^x edits
+↑/↓ history · PgUp/PgDn scroll · Alt+Enter newline
 TAB complete (/commands) · Esc abort / close menu · ^c clear (idle) / abort (busy)
-/help · /model [name] · /cd <dir> · /clear|/new · /review /test /plan · /quit
+/help · /status · /model [name] · /compact · /tgcommands · /cd <dir> · /clear|/new
+/review /test /plan · /quit
 ```
+
+`/help` and `/status` are read-only: they answer immediately, even while a turn
+runs. Everything else (and every prompt) is queued and picked up at the next
+step boundary; `/quit` aborts a running turn before it exits.
+
+`/compact` shrinks the context on demand: it runs the automatic compaction with
+`force=True` (no 80 % threshold) and reports the result as an info block. It
+makes one LLM call, so it runs in a background thread - the draw loop must never
+wait for a completion. Below a few messages there is no head to summarise; the
+command then says so instead of spending a call. The same function
+(`App.compact_command`) serves Telegram.

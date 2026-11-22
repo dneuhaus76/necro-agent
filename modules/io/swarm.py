@@ -5,8 +5,11 @@ import os
 import time
 from collections import Counter
 from urllib.parse import urlparse
+
+from modules.core import providers
 def from_env(v, base):
-    """NECRO_SWARM 'model=url;model=url' -> [{url, model}] (empty url = base)."""
+    """NECRO_SWARM 'model=url;model=url' -> [{url, model}] (empty url = base).
+    No provider field: the env form stays short, the hostname decides (or cfg 'swarm')."""
     out = []
     for part in v.split(";"):
         if not part.strip():
@@ -22,7 +25,8 @@ def parse(cfg, env, base, model):
     if env is not None:
         agents = from_env(env, base)
     else:
-        agents = [{"url": a.get("url", base), "model": a["model"]}
+        agents = [{"url": a.get("url", base), "model": a["model"],
+                   "provider": providers.name_of(a.get("provider"))}
                   for a in (cfg.get("swarm") or []) if isinstance(a, dict) and a.get("model")]
     return [a for a in agents if not (a["url"] == base and a["model"] == model)]
 def resolve(cfg, swarm_env, remote, base, model):
@@ -33,14 +37,26 @@ def resolve(cfg, swarm_env, remote, base, model):
     if remote:
         return parse(cfg, None, base, model)
     return []
-def agents_str(swarm):
+def _status_tag(up):
+    """' [on]' / ' [off]' / ' [?]' from a live status (True/False/None = unknown)."""
+    return " [on]" if up is True else " [off]" if up is False else " [?]"
+
+
+def agents_str(swarm, up=None):
     """Agent list for tool descriptions: name + url (unique identity), so the model can
     pick the right agent and see which server it runs on. Duplicate names are shown as
-    'name@host' - the only unambiguous spelling (see find)."""
+    'name@host' - the only unambiguous spelling (see find).
+    up = optional live availability {(url, model): bool}: each agent gets a
+    ' [on]'/' [off]'/' [?]' tag so the model sees the status in the tool list and
+    only picks an offline agent on purpose."""
     dup = {n for n, c in Counter(a["model"] for a in swarm).items() if c > 1}
-    return "; ".join(
-        (f"{a['model']}@{urlparse(a['url']).hostname}" if a["model"] in dup else a["model"])
-        + f" ({a['url']})" for a in swarm)
+    parts = []
+    for a in swarm:
+        name = (f"{a['model']}@{urlparse(a['url']).hostname}" if a["model"] in dup
+                else a["model"])
+        tag = _status_tag(up.get((a["url"], a["model"]))) if up else ""
+        parts.append(f"{name} ({a['url']}){tag}")
+    return "; ".join(parts)
 def find(name, swarm, base, model):
     """Resolve an agent by model name (exact match, then 'name@host' to disambiguate
     duplicate names, else closest by ratio). Returns (agent, None) or (None, error).
@@ -63,22 +79,47 @@ def find(name, swarm, base, model):
     if best and difflib.SequenceMatcher(None, name, best["model"]).ratio() > 0.6:
         err += f" - did you mean '{best['model']}'?"
     return None, err
-CHECK_ATTEMPTS = 3  # one GET /models can fail transiently - retry before marking offline
-CHECK_RETRY_DELAY = 0.5  # s between attempts (worst case per agent: ~10 s, background thread)
+CHECK_ATTEMPTS = 2  # one GET /models can fail transiently - retry before marking offline
+                     # (2 attempts: worst case 2*(3+0.5)=7 s/agent, 3 agents = 21 s < 30 s
+                     #  check interval - a 3rd attempt would push the full pass to 31.5 s,
+                     #  exceeding the interval and doubling the effective status latency)
+CHECK_RETRY_DELAY = 0.5  # s between attempts (worst case per agent: ~7 s, background thread)
+PROBE_PATHS = ("/models", "/api/info")  # /models = OpenAI-compatible, /api/info = BigMoeOnEdge
 def _probe(url, token):
-    """One availability ping (GET /models, 3 s timeout); raises on any failure."""
+    """One availability ping (GET /models, 3 s timeout); raises on any failure.
+    Tries every known info endpoint: runners differ (llama.cpp serves /models,
+    BigMoeOnEdge serves /api/info) - one 200 is enough to call the agent up."""
     import http.client
     u = urlparse(url)
     cls = http.client.HTTPSConnection if u.scheme == "https" else http.client.HTTPConnection
-    c = cls(u.hostname, u.port, timeout=3)
+    c = cls(u.hostname, u.port, timeout=2)  # 2 s per endpoint: 2 endpoints * 2 attempts must fit the 30 s pass
     try:
         h = {}
         if token:
             h["Authorization"] = f"Bearer {token}"
-        c.request("GET", u.path.rstrip("/") + "/models", headers=h)  # {} ok; None breaks py3.13 http.client
-        c.getresponse().read()
+        for p in PROBE_PATHS:
+            try:
+                c.request("GET", u.path.rstrip("/") + p, headers=h)  # {} ok; None breaks py3.13 http.client
+                r = c.getresponse()
+                r.read()
+                if 200 <= r.status < 300:
+                    return  # one answered endpoint is enough
+            except Exception:
+                continue  # this endpoint failed - try the next one
+        raise ConnectionError(f"no info endpoint answered on {url}")
     finally:
-        c.close()  # exception path (bad JSON, partial response) must not leak the socket (F3)
+        c.close()  # a bad body must not leak the socket
+def port_open(url, timeout=3):
+    """Live TCP port check (ping may be blocked, a TCP connect is not).
+    Used as a pre-flight in delegate/consult before a request is fired."""
+    import socket
+    u = urlparse(url)
+    try:
+        with socket.create_connection((u.hostname, u.port), timeout=timeout):
+            return True
+    except OSError:
+        return False
+
 def check_once(swarm, auth=None):
     """One availability pass: {(url, model): bool}. keyed by url+model, not the
     model name alone - duplicate names on different hosts must not share one status.

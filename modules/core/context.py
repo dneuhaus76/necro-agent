@@ -36,21 +36,27 @@ def under_after_trim(used, est_before, est_after, ctx):
     if est_before <= 0:
         return True
     return used - (est_before - est_after) * (used / est_before) < ctx * 0.8
+def _is_error(r):
+    """The harness error convention: results starting with 'error:' (the model sees
+    exactly this prefix, so it is the right quality signal)."""
+    return r.lstrip().startswith("error:")
 def tool_stats(results):
     """measurable tool-call metrics for the turn trace: (fails, chars).
     fails = results starting with 'error:' (the harness error convention - the model
     sees exactly this prefix, so it is the right quality signal); chars = total result
     size (proxy for the context/token cost of tool output)."""
-    fails = sum(1 for r in results if r.lstrip().startswith("error:"))
+    fails = sum(1 for r in results if _is_error(r))
     return fails, sum(len(r) for r in results)
-def delegate_stats(items, fallbacks=0, subagent_steps=0):
-    """delegation metrics for the turn trace: {calls, ms, fallbacks, subagent_steps}.
-    items = (name, result, ms) triples; calls = delegate/consult calls. fallbacks =
-    takeovers (swarm agent died, main agent took over - the quality signal);
-    subagent_steps = total sub-agent loop steps (work volume)."""
+def delegate_stats(items, fallbacks=0, subagent_steps=0, sub_delegates=0):
+    """delegation metrics for the turn trace: {calls, ms, fallbacks, subagent_steps,
+    sub_delegates}. items = (name, result, ms) triples; calls = delegate/consult calls.
+    fallbacks = takeovers (swarm agent died, main agent took over - the quality signal);
+    subagent_steps = total sub-agent loop steps (work volume); sub_delegates = nested
+    delegate calls inside sub-agents (cost visibility)."""
     d = [i for i in items if i[0] in ("delegate", "consult")]
     return {"calls": len(d), "ms": sum(ms for _, _, ms in d),
-            "fallbacks": fallbacks, "subagent_steps": subagent_steps}
+            "fallbacks": fallbacks, "subagent_steps": subagent_steps,
+            "sub_delegates": sub_delegates}
 def tool_detail(items):
     """per-tool breakdown of a turn: {name: {calls, fails, chars, ms}}.
     items = (name, result, ms) triples; same 'error:' convention as tool_stats().
@@ -59,7 +65,7 @@ def tool_detail(items):
     for name, res, ms in items:
         e = d.setdefault(name, {"calls": 0, "fails": 0, "chars": 0, "ms": 0})
         e["calls"] += 1
-        e["fails"] += 1 if res.lstrip().startswith("error:") else 0
+        e["fails"] += 1 if _is_error(res) else 0
         e["chars"] += len(res)
         e["ms"] += int(ms)
     return d

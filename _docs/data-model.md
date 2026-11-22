@@ -41,10 +41,45 @@ second instance then got "database is locked". Fix: every change in an
 explicit transaction, connections protected across threads via `_lock`
 (SQLite C connections are not thread-safe).
 
+File writes (`write_file`/`edit_file`) are serialized across PROCESSES via
+`modules/core/filelock.py` (`fcntl.flock` on a per-file `<name>.lock` file,
+0 bytes, stays in place). The lock file is used instead of the data file
+because `os.replace` swaps the data file's inode. Locks release on FD close
+(also on crash) – no stale-lock problem. Works across the bind mounts here
+(same underlying volume); not portable to NFSv3 without flock support.
+(See tools.md for the atomic write + edit critical section.)
+
 ## 7-Day Pruning
 
 On open, turns/sessions/traces older than 7 days are deleted. This is the
 horizon for `recall()` – older sessions are no longer searchable.
+
+A long-running instance never reopens the DB, so `/clear` and `/new` also
+call `SessionDB.prune()` (cheap no-op when nothing is old). `PRUNE_DAYS`
+(constant) is the single source for the window.
+
+## Schema Migration
+
+A pre-session DB (a `turns` table without a `session` column) cannot be
+reconciled. Instead of the old `DROP TABLE turns` – which destroyed real
+history – the table is renamed to `turns_legacy_<YYYYMMDD>` (suffix `_1`,
+`_2`, … if a name is taken) and its FTS triggers are dropped so they cannot
+shadow the new ones. The archive stays readable; the new `turns` table
+starts empty.
+
+The required schema objects live in the module-level `_SCHEMA` tuple
+(`SSOT`); the fast open path counts their existence against
+`len(_SCHEMA)` instead of a hard-coded number, so adding an object cannot
+desync the check.
+
+## Shutdown
+
+`SessionDB.close()` (also via `with SessionDB(path) as db:`) checkpoints the
+WAL and releases the handle; `main()` calls it in its `finally`.
+`close()` is idempotent and sets `closed = True` – `App.db_sync()` checks
+that flag, so a straggler daemon thread cannot raise `ProgrammingError`
+during shutdown. `PRAGMA journal_size_limit` (`WAL_LIMIT`, 4 MB) bounds the
+WAL file, which otherwise only grows.
 
 ## Core Methods (`SessionDB`)
 
@@ -54,6 +89,8 @@ horizon for `recall()` – older sessions are no longer searchable.
 | `sync(messages)` | Mirrors the active context (all except system) into `turns`; incremental – trimmed head lines are kept as `compacted=1` |
 | `recall(query, limit=10)` | Full-text search over past sessions (FTS5, BM25 ranking + LIKE fallback); OR semantics, prefix matching |
 | `trace(**fields)` | One DB row per turn with structured metrics (JSON) |
+| `prune()` | Retention pass (7 days) for long runners; called on open, `/clear` and `/new` |
+| `close()` / `with` | Checkpoints the WAL, releases the handle; idempotent, sets `closed` |
 
 ### `sync()` – Incremental Mirror
 
@@ -88,12 +125,3 @@ Per turn, `App.turn()` (necro.py) writes one row into `traces` with:
 
 This data serves A/B comparisons and the self-improvement loop. `ts` is
 indexed for time series.
-
-## History of Key Changes
-
-| Session | Change |
-|---|---|
-| N148 | DB path movable per instance (`NECRO_DB`) |
-| F4 | Explicit transactions in `sync()` (no empty state after crash) |
-| N167 | Trace replaces the old `data/necro.jsonl` file (structured metrics) |
-| – | WAL + `busy_timeout`: second instance no longer gets "database is locked" |

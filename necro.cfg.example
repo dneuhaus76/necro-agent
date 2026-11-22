@@ -1,0 +1,59 @@
+{
+  "_note": "cfg keys: lower_snake_case, env = NECRO_ + key in upper case. Units in the name (_s = seconds, _tokens). Full table: _docs/startparams.md",
+  "base_url": "http://127.0.0.1:8080/v1",
+  "model": "My-Model",
+  "swarm": [
+    {
+      "url": "http://192.168.1.254:8080/v1",
+      "model": "Ornith1.5-35B"
+    },
+    {
+      "url": "http://192.168.1.253:8080/v1",
+      "model": "Qwen_Qwen3.5-2B-Q4_K_M.gguf"
+    }
+  ],
+  "remote": true,
+  "peer_host": "0.0.0.0",
+  "peer_turn_timeout_s": 3600,
+  "reasoning": true,
+  "show_thinking": false,
+  "show_tools": false,
+  "show_edits": true,
+  "turn_max_steps": 150,
+  "session_max_turns": 200,
+  "turn_timeout_s": 14400,
+  "step_timeout_s": 900,
+  "max_output_tokens": 8192,
+  "ctx_models": {
+    "_note": "Context cap per model (tokens). On a weak server the limiter is prefill time, not the window: 40k tokens at 100 tok/s = 7 minutes per step. The cap wins over the server value (--ctx-size) but never goes above it. Key = model name or a prefix; '-', '.', '_' and case are ignored. '*' = default for all models. The status line shows '(cap <key>)'.",
+    "Qwen3.8-27B-Swift": 72000
+  },
+  "_doc_provider": "optional: runner of this endpoint. openai|google|deepseek|bigmoe; needed only when the hostname gives no hint (local IP, proxy). A cfg 'swarm' entry carries its own 'provider'. env NECRO_PROVIDER wins for the main endpoint.",
+  "_doc_tool_emoji": {
+    "_note": "tool -> emoji; unknown tools fall back to ▸",
+    "bash": "🦴",
+    "edit_file": "✒️",
+    "write_file": "✒️",
+    "consult": "🕷️",
+    "delegate": "🕷️",
+    "recall": "🧠",
+    "peer": "💀",
+    "thinking": "🧠",
+    "grep": "🔍"
+  },
+  "_doc_colors": [
+    "role index - purpose (copy a role into 'colors' to override it)",
+    "user 216 - user text, input line, prompt marker",
+    "text 244 - agent answer text (markdown body)",
+    "accent 106 - header title, emblem, important tool heads, online swarm",
+    "muted 240 - think/tool detail lines, separators, secondary text",
+    "error 167 - error blocks and error text",
+    "telegram 38 - telegram info line",
+    "panel_bg 236 - background of header, status line and code blocks",
+    "panel_text 255 - header and cwd text on the panel",
+    "code_text 252 - text inside code blocks",
+    "edit_text 232 - text on edit diff lines",
+    "edit_del_bg 216 - background of removed lines in an edit diff",
+    "edit_add_bg 106 - background of added lines in an edit diff"
+  ]
+}

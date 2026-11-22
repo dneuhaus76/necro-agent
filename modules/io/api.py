@@ -1,14 +1,27 @@
 """Peer API: a tiny local HTTP server so sibling NECRO instances can delegate
 full agent turns to each other. Ephemeral port (bind 0), discovery via /tmp/necro/necro-{id}.json,
 token auth from the discovery file. One-shot: the prompt runs as a normal turn in the peer's UI."""
-import json, os, queue, socket, threading, time
+import json, os, queue, secrets, socket, threading, time, weakref
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+
+from modules.io import tools
 # own subdir so the host only needs to mount /tmp/necro (not all of /tmp)
 PEER_DIR = Path(os.environ.get("NECRO_PEER_DIR", "/tmp/necro"))
 PEER_DIR.mkdir(parents=True, exist_ok=True)
-PEER_TURN_TIMEOUT = 600  # max wall time of a peer turn - watchdog aborts it
+try:
+    PEER_DIR.chmod(0o700)  # discovery files are world-readable /tmp; restrict the dir itself
+except OSError:
+    pass  # not the owner (e.g. shared mount): best-effort only
+PEER_TURN_TIMEOUT_FALLBACK = 600  # s - used when the caller passes no value; cfg 'peer_turn_timeout_s' / env wins
 OWN_ID = None  # set by PeerAPI.__init__ - unique per instance, PID is not (containers share PIDs)
+_LIVE = weakref.WeakSet()  # running instances; close_all() stops what a test forgot
+def token_ok(headers, token):
+    """Constant-time token check. The peer API may bind 0.0.0.0, and a byte-wise
+    '!=' leaks the token prefix through response timing. Bytes, so a non-ASCII
+    header value cannot raise TypeError."""
+    got = headers.get("X-Necro-Token") or ""
+    return secrets.compare_digest(got.encode(), (token or "").encode())
 _LOCAL_IP = None
 def local_ip():
     """Best-effort container/host IP (for cross-container peers), cached -
@@ -23,16 +36,34 @@ def local_ip():
         except OSError:
             return "127.0.0.1"  # not cached: a transient failure must not stick
     return _LOCAL_IP
+_ALIVE_CACHE = {}  # {(ip, port): (alive, ts)} - peer_instances() runs 2-3x per step
+                   # (peer_refresh + _tool_peer); an uncached blocking health check per
+                   # cross-container peer (2 s timeout each) added up to ~8-24 s of
+                   # latency PER STEP with 4 peers. TTL cache like peer_busy().
+ALIVE_TTL = 5  # seconds - liveness is a hint, not a contract (same as PEER_BUSY_TTL)
 def _http_alive(ip, port, token, timeout=2):
-    """Cross-container liveness: PID namespace differs, so use the HTTP health endpoint."""
-    import urllib.request
+    """Cross-container liveness: PID namespace differs, so use the HTTP health endpoint.
+    Only SUCCESS is cached for ALIVE_TTL s; a failed check is NOT cached (see below)
+    so the caller's grace-period logic sees consecutive failures."""
+    now = time.time()
+    c = _ALIVE_CACHE.get((ip, port))
+    if c is not None and now - c[1] < ALIVE_TTL:
+        return c[0]
     try:
+        import urllib.request
         req = urllib.request.Request(f"http://{ip}:{port}/api/health",
                                      headers={"X-Necro-Token": token})
         with urllib.request.urlopen(req, timeout=timeout) as r:
-            return r.status == 200
+            if r.status == 200:
+                _ALIVE_CACHE[(ip, port)] = (True, now)
+                return True
     except Exception:
-        return False
+        pass
+    # a failed check is NOT cached: the caller's grace-period logic (PEER_GRACE_PERIOD)
+    # must see consecutive failures, and a transient blip must not stick for ALIVE_TTL
+    return False
+_PEER_FAILURE_SINCE = {}  # {path_str: timestamp} - first-seen failure for grace period
+PEER_GRACE_PERIOD = 30  # seconds of consecutive failures before hard-unlinking a cross-container peer
 def peer_instances():
     """Running sibling NECRO instances from /tmp/necro-*.json (stale files of dead
     pids are skipped). Each entry: {id, port, token, pid, cwd}."""
@@ -48,15 +79,29 @@ def peer_instances():
             continue
         peer_ip = d.get("ip", "127.0.0.1")
         if peer_ip not in ("127.0.0.1", my_ip):
-            # cross-container peer - PID namespace differs, use HTTP health check
-            if not _http_alive(peer_ip, d["port"], d.get("token", "")):
-                try:
-                    f.unlink()  # stale: peer unreachable
-                except OSError:
-                    pass
+            # cross-container peer - PID namespace differs, use HTTP health check.
+            # A single failure is transient (network blip, slow peer) - soft-exclude
+            # from the return list. Hard-unlink only after PEER_GRACE_PERIOD of
+            # consecutive failures (the peer is truly gone).
+            port = d.get("port")
+            if port is None:
+                continue  # malformed entry (no port): skip, re-check next time
+            if not _http_alive(peer_ip, port, d.get("token", "")):
+                key = str(f)
+                now = time.time()
+                since = _PEER_FAILURE_SINCE.get(key, now)
+                _PEER_FAILURE_SINCE[key] = since
+                if now - since > PEER_GRACE_PERIOD:
+                    try:
+                        f.unlink()
+                    except OSError:
+                        pass
+                    _PEER_FAILURE_SINCE.pop(key, None)
                 continue
+            else:
+                _PEER_FAILURE_SINCE.pop(str(f), None)  # alive again, reset timer
         else:
-            # local peer: PID liveness check
+            # local peer: PID liveness check (same PID namespace - confirmed death)
             try:
                 os.kill(d["pid"], 0)
             except ProcessLookupError:
@@ -83,28 +128,119 @@ def peer_health(inst, timeout=2):
             return bool(json.loads(r.read()).get("busy")), None
     except Exception as e:
         return False, f"{type(e).__name__}: {e}"
-def peer_prompt(inst, task, timeout=PEER_TURN_TIMEOUT):
+_PEER_BUSY = {}  # {id: (busy, ts)} - cached busy status for listing/routing
+PEER_BUSY_TTL = 5  # seconds - the status is a hint, not a contract
+def peer_busy(inst, timeout=1):
+    """Cached busy status of a peer (TTL PEER_BUSY_TTL) for the tool description
+    and idle-first routing. None when unknown (never checked / check failed)."""
+    now = time.time()
+    c = _PEER_BUSY.get(inst["id"])
+    if c is not None and now - c[1] < PEER_BUSY_TTL:
+        return c[0]
+    busy, err = peer_health(inst, timeout=timeout)
+    if err is None:
+        _PEER_BUSY[inst["id"]] = (busy, now)
+        return busy
+    return c[0] if c is not None else None  # stale beats unknown
+# parent-child tree: claims keep the source from addressing a grandchild
+# directly. When my child X calls Y, X notifies me (its parent) via /api/claim
+# and I exclude Y from my peer list while Y's turn runs. Module-global (like
+# OWN_ID): per-process state of THIS instance.
+_PEER_CLAIMS = {}  # {child_id: (claimer_id, ts)}
+_PEER_CLAIMS_LOCK = threading.Lock()
+PEER_CLAIM_TTL = 900  # s - backstop for a crashed claimer; PeerAPI.__init__ re-derives it
+                      # from the peer turn timeout (+ 600) so a long peer turn does not
+                      # drop its own claim mid-flight (was hard-coded 900 s < 3600 s cfg
+                      # peer_turn_timeout_s -> a live claim went stale while the turn still ran)
+def peer_set_claim(child_id, claimer_id, op="claim"):
+    """Record (claim) or drop (release) a grandchild claim on THIS instance."""
+    with _PEER_CLAIMS_LOCK:
+        if op == "claim":
+            _PEER_CLAIMS[child_id] = (claimer_id, time.time())
+        else:
+            _PEER_CLAIMS.pop(child_id, None)
+def peer_excluded_ids():
+    """Ids to keep out of the peer list: claimed by my children (grandchildren),
+    not stale (the TTL covers a crashed claimer; dead peers drop out of the
+    list via discovery anyway). Stale entries are removed here (the function is
+    called on every peer call, so this is the natural cleanup point - without
+    it a crashed claimer would leak its entry forever, unbounded growth)."""
+    now = time.time()
+    with _PEER_CLAIMS_LOCK:
+        stale = [c for c, (_, ts) in _PEER_CLAIMS.items() if now - ts >= PEER_CLAIM_TTL]
+        for c in stale:
+            del _PEER_CLAIMS[c]
+        return set(_PEER_CLAIMS)
+def peer_claim(inst, child_id, op="claim", timeout=2):
+    """Notify inst (my parent) that child_id is my child ('claim') or free again
+    ('release'). Best-effort: a failed notification only weakens the topology
+    hint, it never breaks the chain."""
+    import urllib.request
+    host = inst.get("ip") or "127.0.0.1"
+    try:
+        req = urllib.request.Request(f"http://{host}:{inst['port']}/api/claim",
+                                     json.dumps({"child": child_id, "op": op, "from": OWN_ID}).encode(),
+                                     {"Content-Type": "application/json", "X-Necro-Token": inst.get("token", "")})
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return r.status == 200
+    except Exception:
+        return False
+def peer_prompt(inst, task, timeout=None, hops=1, budget_left=None):
     """one-shot peer prompt call (HTTP POST /api/prompt). Returns the result
-    string or an error string - the caller (run_tool) just forwards it."""
+    string or an error string - the caller (run_tool) just forwards it.
+    hops: hop number of the receiving turn in the chain (1 = direct call from a
+    local turn); budget_left: remaining wall-clock seconds of the whole chain
+    (the receiver's watchdog is capped by it). timeout: wall time of the peer
+    turn + queue wait (default: the peer's own configured peer_turn_timeout_s,
+    read from its discovery file, capped by budget_left)."""
     import urllib.request
     host = inst.get("ip") or "127.0.0.1"  # cross-container peers use their real IP
+    if timeout is None:
+        # the PEER decides how long its turn may run - its discovery file carries
+        # its own configured value. The task may WAIT IN THE PEER'S QUEUE behind a
+        # running turn (up to one more peer turn timeout) before it even starts, so the
+        # caller timeout must cover queue + turn: without the extra turn timeout
+        # the caller aborts while the peer is still running the task (double
+        # execution - the dedup key is process-local and cannot catch this).
+        try:
+            timeout = int(inst.get("peer_turn_timeout_s", PEER_TURN_TIMEOUT_FALLBACK)) * 2 + 30
+        except (ValueError, TypeError):
+            timeout = PEER_TURN_TIMEOUT_FALLBACK * 2 + 30  # malformed value in the discovery file
+        if budget_left is not None:
+            timeout = min(timeout, budget_left + 30)  # the chain budget wins
+    body = {"task": task, "from": OWN_ID, "hops": hops}
+    if budget_left is not None:
+        body["budget_left"] = budget_left
     req = urllib.request.Request(f"http://{host}:{inst['port']}/api/prompt",
-                                 json.dumps({"task": task, "from": OWN_ID}).encode(),
+                                 json.dumps(body).encode(),
                                  {"Content-Type": "application/json", "X-Necro-Token": inst["token"]})
     try:
         with urllib.request.urlopen(req, timeout=timeout) as r:
             o = json.loads(r.read())
     except Exception as e:
         return f"error: {type(e).__name__}: {e}"
-    return f"[peer {inst['id']}] {o['result']} ({o['tool_calls']} tool calls)"
+    # a peer that answered with a malformed body must not surface as KeyError
+    if not isinstance(o, dict) or "result" not in o:
+        return f"error: peer {inst['id']} sent a malformed reply (no 'result' field)"
+    return f"[peer {inst['id']}] {o['result']} ({o.get('tool_calls', 0)} tool calls)"
 class PeerAPI:
-    def __init__(self, app, host="127.0.0.1", port=0):
-        """host/port configurable: Docker needs 0.0.0.0 + a fixed, exposed port."""
-        global OWN_ID
+    def __init__(self, app, host="127.0.0.1", port=0, peer_turn_timeout=PEER_TURN_TIMEOUT_FALLBACK,
+                 model=None, url=None):
+        """host/port configurable: Docker needs 0.0.0.0 + a fixed, exposed port.
+        peer_turn_timeout (s): max wall time of a peer turn (watchdog + HTTP waits).
+        model/url: published in the discovery file so a parent sees which model a
+        sibling runs (None = omit, older instances do not have the fields)."""
+        self.model, self.url = model, url
+        global OWN_ID, PEER_CLAIM_TTL
         self.app = app
+        self.peer_turn_timeout = peer_turn_timeout
+        # claim backstop must outlive the longest peer turn (peer_turn_timeout) + queue wait,
+        # else a live claim goes stale mid-flight (was hard-coded 900 s < 3600 s cfg)
+        PEER_CLAIM_TTL = max(PEER_CLAIM_TTL, peer_turn_timeout + 600)
         self.id = os.urandom(4).hex()
         OWN_ID = self.id  # self-identity for sibling filtering (PID is not unique across containers)
         self.token = os.urandom(12).hex()
+        self._stop = threading.Event()  # close(): lets the worker thread end
         self.host = host
         self.bind_error = None
         try:
@@ -118,77 +254,167 @@ class PeerAPI:
             self.host = fb_host
             srv = ThreadingHTTPServer((fb_host, 0), _make_handler(self))
         self.port = srv.server_address[1]
-        # incoming peer turns are queued and run one after another -
-        # a second POST no longer gets 409 (the sender would have to retry itself)
+        self._srv = srv  # kept for a deterministic shutdown in tests
+        # incoming peer turns queue and run one after another: a second POST waits
+        # here instead of getting a 409 the sender would have to retry itself
         app._peer_queue = queue.Queue()
+        _LIVE.add(self)
         threading.Thread(target=self._peer_worker, daemon=True).start()
         self.path = PEER_DIR / f"necro-{self.id}.json"
-        self.path.write_text(json.dumps({"id": self.id, "host": self.host,
-                                         "ip": local_ip() if self.host in ("0.0.0.0", "::") else "127.0.0.1",
-                                         "port": self.port, "token": self.token,
-                                         "pid": os.getpid(), "cwd": os.getcwd()}))
-        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.announce()
+        # 0.05 s poll: a shutdown() (test teardown, /quit) must not wait the 0.5 s
+        # serve_forever default - the accept loop is otherwise idle either way
+        threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.05},
+                         daemon=True).start()
+    def announce(self, model=None, url=""):
+        """(Re)write the discovery file. model/url are optional in the FILE (older
+        instances lack them, readers must tolerate that); announce(model=...) refreshes
+        them after a /model switch so a parent never sees a stale model name."""
+        if model is not None:
+            self.model = model
+        if url:
+            self.url = url
+        d = {"id": self.id, "host": self.host,
+             "ip": local_ip() if self.host in ("0.0.0.0", "::") else "127.0.0.1",
+             "port": self.port, "token": self.token,
+             "peer_turn_timeout_s": self.peer_turn_timeout,
+             "pid": os.getpid(), "cwd": os.getcwd()}
+        if self.model:
+            d["model"] = self.model
+        if self.url:
+            d["url"] = self.url
+        # 0600: the discovery file carries the peer token, /tmp is shared
+        tools.atomic_write(self.path, json.dumps(d), mode=0o600)
+
     def _peer_worker(self):
         """Drain the incoming peer-turn queue - one turn at a time, in order."""
-        while True:
-            msg, frm, ev = self.app._peer_queue.get()
+        while not self._stop.is_set():
+            try:  # timeout, so close() is noticed instead of waiting for the next peer turn
+                msg, frm, ev, hops, budget_left = self.app._peer_queue.get(timeout=0.2)
+            except queue.Empty:
+                continue
             task = msg["content"]
             # a LOCAL turn may have started after the previous peer turn ended -
-            # wait for it (and for the queue to drain) before starting this one,
-            # otherwise two turns would run at once and race on app.messages.
-            # The user message is already in app.messages (appended by the POST
-            # handler under the lock); qsize() is not atomic with get(), but the
-            # 0.2 s re-check absorbs the race: a concurrently enqueued item is
-            # seen on the next loop pass.
-            while self.app.busy or self.app._peer_queue.qsize():
+            # wait for it before starting this one, otherwise two turns would
+            # run at once and race on app.messages. The worker is the sole
+            # consumer of the queue, so items are naturally processed one at a
+            # time; no qsize() check needed (that would deadlock with 2+ items).
+            while self.app.busy:
                 time.sleep(0.2)
-            self.app.add("user", f"{self.app.peer_tag} [{frm}] {task}")
+            # the [frm] prefix alone carries the sibling context. frm is the
+            # DIRECT caller (the sibling this turn is for); no original-sender
+            # tracking needed. peer_tag stays line 1 for UI detection.
+            self.app.add("user", f"{self.app.peer_tag} [{frm}]\n{task}")
             self.app.db_sync()
             self.app.stop.clear()
-            self.app._peer_turn = True  # peer turn - use SUB_TOOLS (no peer tool, avoid recursion)
+            # peer turn - toolset is built by App.turn from hops (peer tool only
+            # while hops < limit) and the subagent toggle
+            self.app._peer_turn = True
+            self.app._peer_hops = hops  # hop number of THIS turn in the chain (1 = direct)
+            self.app._peer_from = frm  # sender id - bounce filter (no call back to the caller)
             self.app.busy = True  # visible to health + queues local turns; turn()'s finally releases it
             # a hung turn must not hold busy forever - the watchdog aborts it
             # (stop is checked in the stream loop and between steps), which releases busy
-            watchdog = threading.Timer(PEER_TURN_TIMEOUT, self.app.stop.set)
+            # a chain budget caps the watchdog - the whole chain shares one
+            # wall-clock budget, not one full peer_turn_timeout per hop. The budget
+            # and its start time are stored on the app so a peer call made DURING
+            # this turn can pass the remaining time to the next hop.
+            tmo = self.peer_turn_timeout
+            if budget_left is not None:
+                try:
+                    # floor 0.2 s (not 1 s) so sub-second chain budgets still cap
+                    # the watchdog; float (not int) keeps fractional budgets precise
+                    tmo = min(tmo, max(0.2, float(budget_left)))
+                except (ValueError, TypeError):
+                    pass  # malformed budget in the body - fall back to the own timeout
+            self.app._chain_t0 = time.monotonic()
+            self.app._chain_budget = tmo
+            # the watchdog marks itself so turn()'s except-block can tell a
+            # timeout apart from a user abort (both set stop) - the parent then
+            # gets "turn timeout (watchdog, N s)" instead of a bare "aborted"
+            self.app._watchdog_fired = None
+            def _wd_fire():
+                self.app._watchdog_fired = tmo
+                self.app.stop.set()
+            watchdog = threading.Timer(tmo, _wd_fire)
             watchdog.start()
             try:
                 self.app.turn(done=ev)
             finally:
+                ev.set()  # a turn that raised must not leave the HTTP handler waiting forever
                 watchdog.cancel()
                 self.app._peer_turn = False  # reset for the next local/peer turn
+                self.app._peer_hops = 0
+                self.app._peer_from = None
     def close(self):
+        """Stop the API: discovery file, accept loop, socket and worker thread.
+        Idempotent. A close() that only unlinked the file left the port open and
+        two threads running - a test suite that builds many PeerAPI objects piled
+        up ~80 threads and starved the CPU of the whole container."""
+        _LIVE.discard(self)
         try:
             self.path.unlink()
         except OSError:
             pass
+        self._stop.set()
+        try:
+            self._srv.shutdown()
+            self._srv.server_close()
+        except Exception:
+            pass  # already closed: close() must never raise in a shutdown path
+
+
+def close_all():
+    """Close every live PeerAPI (test teardown; /quit uses its own instance)."""
+    for api in list(_LIVE):
+        api.close()
 def _make_handler(api):
     class H(BaseHTTPRequestHandler):
-        timeout = PEER_TURN_TIMEOUT + 30  # a full agent turn can take minutes; +30 s so the
-                                          # response still goes out after ev.wait() times out
+        timeout = api.peer_turn_timeout + 30  # a full agent turn can take minutes; +30 s so the
+                                         # response still goes out after ev.wait() times out
         def log_message(self, *a):
             pass
         def _ok(self, code, obj):
             b = json.dumps(obj).encode()
-            self.send_response(code)
-            self.send_header("Content-Type", "application/json")
-            self.send_header("Content-Length", str(len(b)))
-            self.end_headers()
-            self.wfile.write(b)
+            try:
+                self.send_response(code)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(b)))
+                self.end_headers()
+                self.wfile.write(b)
+            except (BrokenPipeError, ConnectionResetError):
+                pass  # client went away: the handler thread must not die
         def do_GET(self):
             if self.path == "/api/health":
+                # token-checked like every other endpoint: with peer_host=0.0.0.0
+                # an unauthenticated health endpoint leaks id + busy state to the LAN
+                if not token_ok(self.headers, api.token):
+                    return self._ok(401, {"error": "bad token"})
                 self._ok(200, {"id": api.id, "busy": api.app.busy})
             else:
                 self._ok(404, {"error": "not found"})
         def do_POST(self):
-            if self.headers.get("X-Necro-Token") != api.token:
+            if not token_ok(self.headers, api.token):
                 return self._ok(401, {"error": "bad token"})
+            if self.path == "/api/claim":  # parent-child topology hint (best-effort)
+                try:
+                    n = min(int(self.headers.get("Content-Length", 0)), 1_000_000)  # cap: no memory exhaustion
+                    d = json.loads(self.rfile.read(n))
+                    child = str(d.get("child", ""))
+                    if child:
+                        peer_set_claim(child, d.get("from") or "?", d.get("op", "claim"))
+                except ValueError:
+                    return self._ok(400, {"error": "invalid JSON"})
+                return self._ok(200, {"ok": True})
             if self.path != "/api/prompt":
                 return self._ok(404, {"error": "not found"})
             try:
-                n = int(self.headers.get("Content-Length", 0))  # bad header -> 400, not 500
+                n = min(int(self.headers.get("Content-Length", 0)), 1_000_000)  # cap: no memory exhaustion
                 d = json.loads(self.rfile.read(n))
                 task = d.get("task", "")
                 frm = d.get("from") or "?"  # sender's id (own id would be a lie)
+                hops = d.get("hops", 1)  # hop number of the receiving turn
+                budget_left = d.get("budget_left")  # remaining chain wall-clock
             except ValueError:
                 return self._ok(400, {"error": "invalid JSON"})
             app = api.app
@@ -209,16 +435,28 @@ def _make_handler(api):
             # The message dict is passed by reference: a queued turn's user message
             # must already be in the context when ITS turn runs (not the next one's).
             ev = threading.Event()
-            app._peer_queue.put((msg, frm, ev))
-            ev.wait(timeout=PEER_TURN_TIMEOUT)
+            app._peer_queue.put((msg, frm, ev, hops, budget_left))
+            ev.wait(timeout=api.peer_turn_timeout)
             # only messages of THIS turn - a turn that ended without a new assistant
             # reply (error/abort/timeout) must return '(no output)', not a stale reply
             # from an earlier conversation. matched by IDENTITY, not by index -
             # compact() may replace/shrink app.messages mid-turn, which would make the
             # old messages[before:] slice empty (reply lost -> '(no output)') or wrong.
             _ = before_msgs  # keep alive until both lookups below are done
-            text = next((m["content"] for m in reversed(app.messages)
-                         if m["role"] == "assistant" and m.get("content") and id(m) not in before), "")
+            # identity of the assistant message appended by THIS turn (set in the
+            # turn loop); decoupled from the tail-invariant (compact() keep-window)
+            # and from CPython id()/GC semantics of a reverse-scan.
+            last = getattr(app, "_last_reply", None)
+            text = (last.get("content") or "") if last and id(last) not in before else ""
             ntools = sum(1 for m in app.messages if m["role"] == "tool" and m.get("tool_call_id") not in before_tci)
-            self._ok(200, {"result": text or "(no output)", "tool_calls": ntools})
+            if text:
+                result = text
+            else:
+                # no reply this turn. Distinguish a clean reasoning-only end
+                # from an abort so the parent can act (timeout -> raise budget /
+                # shorten task; stagnation -> reword; error -> retry). _last_turn_error
+                # is reset at the start of every turn, so it reflects THIS turn.
+                terr = getattr(app, "_last_turn_error", None)
+                result = f"(aborted: {terr})" if terr else "(no output)"
+            self._ok(200, {"result": result, "tool_calls": ntools})
     return H

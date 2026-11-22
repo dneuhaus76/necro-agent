@@ -1,12 +1,17 @@
 # whitelist: only these go to git
 /*
 !necro.py
+!necro.cfg.example
 !README.md
 !LICENSE
-!_docs/
-!modules/
 !emblem
+!_docs/
+_docs/*.lock
+!_assets/
+_assets/*.lock
+!modules/
+!test/
 !.gitignore
-
 **/__pycache__/
 *.pyc
+*.lock
