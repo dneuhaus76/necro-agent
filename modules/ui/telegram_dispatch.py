@@ -23,14 +23,14 @@ TG_COMMAND_SPECS = (
     ("stop", "abort the running turn"),
     ("new", "new session, reset context"),
     ("model", "show details / switch model"),
-    ("compact", "shrink the context now"),
     ("status", "context and token usage"),
-    ("tgcommands", "update or remove this menu"),
-    ("quit", "quit NECRO"),
+    ("tg_sendfile", "send a local file to telegram"),
+    ("compact", "shrink the context now"),
+    ("tg_menu_update", "push the command menu"),
     ("help", "this list"),
+    ("tg_menu_remove", "clear the Telegram command menu"),
+    ("quit", "quit NECRO"),
 )
-# the sub-commands of /tgcommands (the only command that takes a word, not a value)
-TG_MENU_CMDS = ("update", "remove")
 # every command the Telegram side answers itself - anything else starting with '/'
 # is a typo (a prompt would cost a turn and confuse the user with an agent reply)
 TG_KNOWN = frozenset({"/" + name for name, _ in TG_COMMAND_SPECS} | {"/commands"})

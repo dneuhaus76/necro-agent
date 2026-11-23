@@ -144,7 +144,7 @@ as a comment, so the help sits next to the setting.
 ^t thinking · ^o tools · ^x edits
 ↑/↓ history · PgUp/PgDn scroll · Alt+Enter newline
 TAB complete (/commands) · Esc abort / close menu · ^c clear (idle) / abort (busy)
-/help · /status · /model [name] · /compact · /tgcommands · /cd <dir> · /clear|/new
+/help · /status · /model [name] · /compact · /tg_menu_update · /tg_menu_remove · /cd <dir> · /clear|/new
 /review /test /plan · /quit
 ```
 

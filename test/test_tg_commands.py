@@ -1,9 +1,9 @@
-"""Telegram bot command menu: setMyCommands on startup, /tgcommands update|remove,
+"""Telegram bot command menu: setMyCommands on startup, /tg_menu_update|/tg_menu_remove,
 and the commands the Telegram side answers itself (/model, /status, ...).
 
 The menu is an SSOT list (TG_COMMAND_SPECS): it feeds the client's '/' menu AND
 the /help text - a command that is only in the help text never shows up in the
-Telegram client, which is exactly how /tgcommands and /model were missing.
+Telegram client, which is exactly how /tg_menu_update and /model were missing.
 """
 import sys
 from pathlib import Path
@@ -79,13 +79,12 @@ def test_help_text_derived_from_specs():
     for name, desc in necro.TG_COMMAND_SPECS:
         assert f"/{name}" in necro.TG_COMMANDS
         assert desc in necro.TG_COMMANDS
-    assert "/tgcommands" in necro.TG_COMMANDS
 
 
 def test_menu_contains_every_answered_command():
     """SSOT check: what tg_submit() answers must be in the client menu."""
     names = {name for name, _ in necro.TG_COMMAND_SPECS}
-    assert {"stop", "new", "model", "status", "tgcommands", "help", "quit"} <= names
+    assert {"stop", "new", "model", "status", "tg_menu_update", "tg_menu_remove", "help", "quit"} <= names
 
 
 def test_tg_command_splits_arguments_and_bot_suffix():
@@ -119,43 +118,30 @@ def _app(monkeypatch):
     return app
 
 
-def test_tgcommands_update(monkeypatch):
+def test_tg_menu_update(monkeypatch):
     app = _app(monkeypatch)
-    app.tg_submit("/tgcommands", 111, "me")
-    assert app.sent == [(111, f"tgcommands: menu updated ({len(necro.TG_COMMAND_SPECS)} commands)")]
+    app.tg_submit("/tg_menu_update", 111, "me")
+    assert app.sent == [(111, f"tg_menu_update: menu updated ({len(necro.TG_COMMAND_SPECS)} commands)")]
 
 
-def test_tgcommands_update_and_remove_words(monkeypatch):
+def test_tg_menu_remove(monkeypatch):
     app = _app(monkeypatch)
-    app.tg_submit("/tgcommands update", 111, "me")
-    app.tg_submit("/tgcommands remove", 111, "me")
-    app.tg_submit("/tgcommands clear", 111, "me")  # legacy word, same effect
-    assert [t for _, t in app.sent] == [
-        f"tgcommands: menu updated ({len(necro.TG_COMMAND_SPECS)} commands)",
-        "tgcommands: menu cleared",
-        "tgcommands: menu cleared",
-    ]
+    app.tg_submit("/tg_menu_remove", 111, "me")
+    assert app.sent == [(111, "tg_menu_remove: menu cleared")]
 
 
-def test_tgcommands_bot_suffix(monkeypatch):
+def test_tg_menu_bot_suffix(monkeypatch):
     """Telegram appends '@botname' in groups - that must still hit the command."""
     app = _app(monkeypatch)
-    app.tg_submit("/tgcommands@necro_bot update", 111, "me")
-    assert app.sent == [(111, f"tgcommands: menu updated ({len(necro.TG_COMMAND_SPECS)} commands)")]
+    app.tg_submit("/tg_menu_update@necro_bot", 111, "me")
+    assert app.sent == [(111, f"tg_menu_update: menu updated ({len(necro.TG_COMMAND_SPECS)} commands)")]
 
 
-def test_tgcommands_unknown_sub_command(monkeypatch):
-    app = _app(monkeypatch)
-    app.tg_submit("/tgcommands foo", 111, "me")
-    text = app.sent[0][1]
-    assert "unknown 'foo'" in text and "/tgcommands remove" in text
-
-
-def test_tgcommands_failure_message(monkeypatch):
+def test_tg_menu_failure_message(monkeypatch):
     app = _app(monkeypatch)
     app.set_ok = False
-    app.tg_submit("/tgcommands", 111, "me")
-    assert app.sent == [(111, "tgcommands: setMyCommands failed (check the token)")]
+    app.tg_submit("/tg_menu_update", 111, "me")
+    assert app.sent == [(111, "tg_menu_update: setMyCommands failed (check the token)")]
 
 
 def test_model_without_argument_shows_details(monkeypatch):
@@ -180,16 +166,16 @@ def test_unknown_command_is_answered_not_run(monkeypatch):
     assert text.startswith("unknown command /modle") and "Commands from Telegram" in text
 
 
-def test_tui_tgcommands_shares_the_implementation(monkeypatch):
-    """The TUI answers /tgcommands with the same function (one message text)."""
+def test_tui_tg_menu_shares_the_implementation(monkeypatch):
+    """The TUI answers /tg_menu_update with the same function (one message text)."""
     app = _app(monkeypatch)
-    app.submit("/tgcommands update")
-    assert app.blocks == [("info", f"tgcommands: menu updated "
+    app.submit("/tg_menu_update")
+    assert app.blocks == [("info", f"tg_menu_update: menu updated "
                                    f"({len(necro.TG_COMMAND_SPECS)} commands)")]
-    assert app.tg_menu("remove") == "tgcommands: menu cleared"
+    assert app.tg_menu_remove() == "tg_menu_remove: menu cleared"
 
 
-def test_tui_tgcommands_without_telegram(monkeypatch):
+def test_tui_tg_menu_without_telegram(monkeypatch):
     app = _app(monkeypatch)
     app.tg = None
-    assert app.tg_menu("update").startswith("tgcommands: Telegram is off")
+    assert app.tg_menu_update().startswith("tg_menu_update: Telegram is off")

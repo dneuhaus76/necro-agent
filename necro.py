@@ -143,7 +143,7 @@ MAX_OUTPUT_TOKENS = _int("NECRO_MAX_OUTPUT_TOKENS", "max_output_tokens", 0)
 REMOTE_CFG = REMOTE  # swarm resolution uses the original value (PEER_API adds no swarm)
 REMOTE = REMOTE or PEER_API
 # Telegram command vocabulary (one module: list, /help text, typo check)
-from modules.ui.telegram_dispatch import (tg_command, TG_COMMAND_SPECS, TG_MENU_CMDS,  # noqa: E402
+from modules.ui.telegram_dispatch import (tg_command, TG_COMMAND_SPECS,  # noqa: E402
                                           TG_KNOWN, TG_COMMANDS, TG_INSTANT_CMDS)
 # chat whitelist (env NECRO_TELEGRAM_CHATS or cfg 'telegram_chats', comma-separated
 # ids; empty = nobody, deny-all) so strangers cannot spend tokens - SSOT for tg_submit + greeting
@@ -159,7 +159,8 @@ HELP_TUI = (
     "  /model [name]    - model details / switch model\n"
     "  /compact         - shrink the context (summarise the old part)\n"
     "  /status          - context/token usage (real or labelled estimate)\n"
-    "  /tgcommands      - Telegram menu: update | remove\n"
+    "  /tg_menu_update  - push the Telegram command menu\n"
+    "  /tg_menu_remove  - clear the Telegram command menu\n"
     "  /cd <dir>        - change working directory\n"
     "  /new|/clear      - new session (reset context)\n"
     "  /review /test /plan - prompt templates\n"
@@ -624,21 +625,21 @@ class App(KeyHandler, TurnMixin, ViewMixin):
                 self.tg.send(chat_id, result)
         threading.Thread(target=work, daemon=True).start()
 
-    def tg_menu(self, arg):
-        """Telegram /tgcommands: update ('' or 'update') pushes the command menu,
-        'remove' (or the legacy 'clear') clears it. Returns the reply text."""
+    def tg_menu_update(self):
+        """Push the command menu to Telegram (setMyCommands)."""
         if self.tg is None:
-            return "tgcommands: Telegram is off (start with --telegram / NECRO_TELEGRAM=1)"
-        sub = (arg or "update").lower()
-        if sub not in TG_MENU_CMDS + ("clear",):
-            return f"tgcommands: unknown '{arg}'\n  /tgcommands update - push the menu\n  /tgcommands remove - clear the menu"
-        if sub == "update":
-            if self.tg.set_my_commands(TG_COMMAND_SPECS):
-                return f"tgcommands: menu updated ({len(TG_COMMAND_SPECS)} commands)"
-            return "tgcommands: setMyCommands failed (check the token)"
+            return "tg_menu_update: Telegram is off"
+        if self.tg.set_my_commands(TG_COMMAND_SPECS):
+            return f"tg_menu_update: menu updated ({len(TG_COMMAND_SPECS)} commands)"
+        return "tg_menu_update: setMyCommands failed (check the token)"
+
+    def tg_menu_remove(self):
+        """Clear the Telegram command menu."""
+        if self.tg is None:
+            return "tg_menu_remove: Telegram is off"
         if self.tg.clear_my_commands():
-            return "tgcommands: menu cleared"
-        return "tgcommands: setMyCommands failed (check the token)"
+            return "tg_menu_remove: menu cleared"
+        return "tg_menu_remove: clearMyCommands failed (check the token)"
 
     def model_command(self, arg):
         """One implementation for the TUI /model and the Telegram /model: no arg
@@ -672,15 +673,15 @@ class App(KeyHandler, TurnMixin, ViewMixin):
     @staticmethod
     def _is_turn_text(t):
         """Does this text start a turn (increment self.turns)? Mirrors the command
-        dispatch in submit(): /help, /quit, /clear//new, /model, /tgcommands and
-        /cd are NOT turns; prompt templates and plain text ARE turns (both go
-        through _start_turn).
+        dispatch in submit(): /help, /quit, /clear//new, /model, /tg_menu_update,
+        /tg_menu_remove and /cd are NOT turns; prompt templates and plain text ARE
+        turns (both go through _start_turn).
         Note: submit() only treats '/model' or '/model <arg>' as a command -
         '/modelFoo' falls through to _start_turn there, so this must NOT match
         it either (a turn that is misclassified here skips the 5 s wait-ast)."""
-        if t in ("/help", "/quit", "/clear", "/new", "/status", "/compact") \
+        if t in ("/help", "/quit", "/clear", "/new", "/status", "/compact",
+                 "/tg_menu_update", "/tg_menu_remove") \
                 or t == "/model" or t.startswith("/model ") \
-                or t == "/tgcommands" or t.startswith("/tgcommands ") \
                 or t.startswith("/cd "):
             return False
         return True
@@ -741,8 +742,10 @@ class App(KeyHandler, TurnMixin, ViewMixin):
             return
         elif t == "/compact":  # shrink the context now (background: it makes one LLM call)
             self.compact_command()
-        elif t == "/tgcommands" or t.startswith("/tgcommands "):  # push/clear the TG menu
-            self.add("info", self.tg_menu(t.partition(" ")[2].strip()))
+        elif t == "/tg_menu_update":  # push the TG menu
+            self.add("info", self.tg_menu_update())
+        elif t == "/tg_menu_remove":  # clear the TG menu
+            self.add("info", self.tg_menu_remove())
         elif t.startswith("/cd "):  # change the working directory (shown in the status line)
             d = Path(t[4:]).expanduser()
             if not d.is_dir():
@@ -791,8 +794,11 @@ class App(KeyHandler, TurnMixin, ViewMixin):
         if cmd == "/model":  # details / switch, same implementation as the TUI
             self.tg.send(chat_id, self.model_command(arg))
             return
-        if cmd == "/tgcommands":  # push ('' / 'update') or clear ('remove') the menu
-            self.tg.send(chat_id, self.tg_menu(arg))
+        if cmd == "/tg_menu_update":  # push the command menu to Telegram
+            self.tg.send(chat_id, self.tg_menu_update())
+            return
+        if cmd == "/tg_menu_remove":  # clear the Telegram command menu
+            self.tg.send(chat_id, self.tg_menu_remove())
             return
         if cmd == "/compact":  # compact the context now; must not race a running turn
             if self.busy:
@@ -800,6 +806,23 @@ class App(KeyHandler, TurnMixin, ViewMixin):
                 self.tg.send(chat_id, "(queued - runs after the current turn)")
                 return
             self.compact_command(chat_id)
+            return
+        if cmd == "/tg_sendfile":  # send a local file as a Telegram document (no LLM roundtrip)
+            path = arg.strip()
+            if not path:
+                self.tg.send(chat_id, "usage: /tg_sendfile <path>")
+                return
+            if not os.path.isfile(path):
+                self.tg.send(chat_id, f"not found: {path}")
+                return
+            try:
+                r = self.tg.send_file(chat_id, path)
+                if r and r.get("ok"):
+                    self.tg.send(chat_id, f"sent: {os.path.basename(path)}")
+                else:
+                    self.tg.send(chat_id, f"send failed: {r}")
+            except Exception as e:
+                self.tg.send(chat_id, f"send error: {type(e).__name__}: {e}")
             return
         if cmd.startswith("/") and cmd not in TG_KNOWN:  # typo: answer instead of spending a turn
             self.tg.send(chat_id, f"unknown command {cmd}\n\n{TG_COMMANDS}")

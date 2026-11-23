@@ -36,8 +36,8 @@ chat.
 | `/quit` | Quit NECRO (aborts a running turn first) |
 | `/compact` | Shrink the context now (same compaction as the automatic one, no 80 % threshold); queued while a turn runs, because it rewrites the context |
 | `/status` | Token/context usage (real, or a labelled estimate) - answered immediately, also mid-turn |
-| `/tgcommands update` | (Re)push the Telegram client command menu (`setMyCommands`); bare `/tgcommands` does the same |
-| `/tgcommands remove` | Clear the client command menu (legacy word `clear` works too) |
+| `/tg_menu_update` | (Re)push the Telegram client command menu (`setMyCommands`) |
+| `/tg_menu_remove` | Clear the client command menu |
 | `/help` | This list |
 | `<text>` | Normal prompt (starts a turn) |
 
@@ -61,7 +61,7 @@ description at 25 chars, which produced "interrupt the current tur".
 A name that violates the API pattern (`[a-z0-9_]`, <= 32) is skipped, because
 one bad entry makes Telegram reject the whole menu.
 
-The TUI answers `/tgcommands update|remove` with the same function, so the menu
+The TUI answers `/tg_menu_update` and `/tg_menu_remove` with the same functions, so the menu
 can be refreshed from the terminal too.
 
 ## Progress feedback
