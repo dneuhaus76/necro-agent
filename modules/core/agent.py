@@ -616,7 +616,12 @@ class Agent:
         # nested delegate - the running loop's depth decides the child's
         # toolset (0 = main agent -> child depth 1)
         self._deleg_sub += 1 if self._cur_depth > 0 else 0
-        return self.delegate(ag, a["task"], blk, depth=self._cur_depth + 1)
+        # in-flight dedup: two identical delegate calls in one step (parallel
+        # workers) fire one request and share the result, not two (peer does this)
+        key = (ag["url"], ag["model"], a["task"])
+        res, _ = _peer_call_dedup(self._peer_inflight, self._peer_inflight_guard, key,
+                                  lambda: self.delegate(ag, a["task"], blk, depth=self._cur_depth + 1))
+        return res
 
     def _self_target_err(self, ag, what):
         """a sub-agent on (url, model) must not call back into that same endpoint:
@@ -635,7 +640,35 @@ class Agent:
         err = self._swarm_precheck(ag)
         if err:
             return err
-        return self.consult(ag, a["question"], blk)
+        # in-flight dedup: two identical consult calls in one step (parallel
+        # workers) fire one request and share the result, not two. consult
+        # round-trips are the most expensive (4 rounds), so a duplicate is the
+        # biggest waste. (peer and delegate do this too now.)
+        key = (ag["url"], ag["model"], a["question"])
+        try:
+            res, _ = _peer_call_dedup(self._peer_inflight, self._peer_inflight_guard, key,
+                                      lambda: self.consult(ag, a["question"], blk))
+            return res
+        except Exception as e:
+            if self.app.stop.is_set():  # user abort: no fallback, turn ends
+                raise
+            # consult has no take-over fallback (unlike delegate) - a dead agent
+            # or a hard error used to stop the whole turn. Take over locally with
+            # the local model so a missing peer never blocks the turn. The answer
+            # is clearly labelled so the user can tell it is local, not remote.
+            log = (lambda t: self.app.append(blk, "\n" + t)) if blk is not None else (lambda t: None)
+            log(f"consult agent '{ag['model']}' failed ({type(e).__name__}: {e}) - local answer")
+            local_sys = (self.app.messages[0].get("content") or "") if self.app.messages else ""
+            local = [{"role": "system", "content":
+                      "You are NECRO giving a local fallback answer because the consulted "
+                      "model was unreachable. Answer the question directly. No Overthinking. "
+                      "Decide early. Be concise. Use short, active sentences and simple vocabulary "
+                      "inspired by ASD-STE100. Avoid filler words. "
+                      "**Never use the eszett character** - write 'ss' instead. No CJK characters in DE/EN texts. "}]
+            if local_sys:
+                local.append({"role": "user", "content": f"Question: {a['question']}"})
+                return "[local fallback - consulted model unreachable] " + self.complete(local)
+            return "[local fallback - consulted model unreachable]"
 
     def _tool_peer(self, a, blk):
         from modules.io.api import (peer_instances, peer_prompt, peer_health, peer_busy, OWN_ID,

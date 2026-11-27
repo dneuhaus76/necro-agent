@@ -4,7 +4,7 @@ import codecs, json, os, re, select, signal, socket
 import sys, termios, threading, time, tty
 from pathlib import Path
 from types import SimpleNamespace
-VERSION = "0.1.050"  # format: MAJOR.MINOR.PATCH (PATCH 3-stellig, 0-gepaddet)
+VERSION = "0.1.051"  # format: MAJOR.MINOR.PATCH (PATCH 3-stellig, 0-gepaddet)
 def load_cfg():
     """necro.cfg (JSON); env vars take precedence over every value in the file.
     Search order: cwd wins over the script dir (a project-local cfg overrides the
@@ -918,6 +918,7 @@ def startup_info(app):
             app._peer_status_started = True
             threading.Thread(target=peer_status_loop, args=(app,), daemon=True).start()
     if app.tg is not None:
+        app.add("info", "Telegram: commands registered (setMyCommands)")
         app.add("info", "Telegram: active (long polling, api.telegram.org)", color=TELEGRAM)  # necro_telegram
 def poll_timeout(app):
     """select slice of the main loop. A busy turn must see keys within 50 ms so an
@@ -956,9 +957,7 @@ def main():
                                  rich=str(CFG.get("telegram_rich", "auto")).lower(),
                                  whitelist=TG_CHATS)  # stranger routing + token guard
             # register the command menu with Telegram (client '/' menu); best effort
-            if app.tg.set_my_commands(TG_COMMAND_SPECS):
-                app.add("info", "Telegram: commands registered (setMyCommands)")
-            else:
+            if not app.tg.set_my_commands(TG_COMMAND_SPECS):
                 app.add("warn", "Telegram: setMyCommands failed (menu not updated)")
             app.tg_chats = TG_CHATS  # run summary + stranger alerts
             # once on (re)start, greet the whitelisted chats so the user knows the bot is up
