@@ -151,6 +151,10 @@ class Agent:
         # the same process but are independent agents)
         self._peer_inflight = {}  # type: dict[tuple[str, str], dict]
         self._peer_inflight_guard = threading.Lock()
+        # cross-channel intent dedup: prevents the same task from firing on
+        # peer AND delegate AND consult simultaneously (per-channel dedup keys
+        # are in different namespaces and never collide across channels)
+        self._collab_intent = {}  # type: dict[str, str]  # sha1(task) -> channel name
         self._cur_ep = None  # (base, model) of the running sub-agent loop, None = main agent
         self.peer_max_hops = peer_max_hops  # dispatch guard: peer_turn_tools() hides the tool, this refuses it
         # look tool: images waiting for the next request. A list, not a single
@@ -618,10 +622,15 @@ class Agent:
         self._deleg_sub += 1 if self._cur_depth > 0 else 0
         # in-flight dedup: two identical delegate calls in one step (parallel
         # workers) fire one request and share the result, not two (peer does this)
+        if (err := self._collab_intent_check(a["task"], "delegate")):
+            return err
         key = (ag["url"], ag["model"], a["task"])
-        res, _ = _peer_call_dedup(self._peer_inflight, self._peer_inflight_guard, key,
-                                  lambda: self.delegate(ag, a["task"], blk, depth=self._cur_depth + 1))
-        return res
+        try:
+            res, _ = _peer_call_dedup(self._peer_inflight, self._peer_inflight_guard, key,
+                                      lambda: self.delegate(ag, a["task"], blk, depth=self._cur_depth + 1))
+            return res
+        finally:
+            self._collab_intent_release(a["task"])
 
     def _self_target_err(self, ag, what):
         """a sub-agent on (url, model) must not call back into that same endpoint:
@@ -644,6 +653,8 @@ class Agent:
         # workers) fire one request and share the result, not two. consult
         # round-trips are the most expensive (4 rounds), so a duplicate is the
         # biggest waste. (peer and delegate do this too now.)
+        if (err := self._collab_intent_check(a["question"], "consult")):
+            return err
         key = (ag["url"], ag["model"], a["question"])
         try:
             res, _ = _peer_call_dedup(self._peer_inflight, self._peer_inflight_guard, key,
@@ -669,6 +680,26 @@ class Agent:
                 local.append({"role": "user", "content": f"Question: {a['question']}"})
                 return "[local fallback - consulted model unreachable] " + self.complete(local)
             return "[local fallback - consulted model unreachable]"
+        finally:
+            self._collab_intent_release(a["question"])
+
+    def _collab_intent_check(self, task, channel):
+        """Cross-channel deconfliction: if the same task text is already in-flight
+        on a DIFFERENT channel, return an error string. Otherwise claim the intent
+        for this channel and return None."""
+        key = hashlib.sha1(task.encode()).hexdigest()
+        with self._peer_inflight_guard:  # reuse the existing lock (same process)
+            existing = self._collab_intent.get(key)
+            if existing is not None and existing != channel:
+                return f"error: task already running on '{existing}' - do not duplicate across channels"
+            self._collab_intent[key] = channel
+        return None
+
+    def _collab_intent_release(self, task):
+        """Release the cross-channel intent claim after the call finishes."""
+        key = hashlib.sha1(task.encode()).hexdigest()
+        with self._peer_inflight_guard:
+            self._collab_intent.pop(key, None)
 
     def _collab_fallback(self, task, blk, origin):
         """Cross-channel fallback: when the primary channel (origin) is unavailable,
@@ -758,6 +789,9 @@ class Agent:
         parent = next((x for x in peer_instances() if x["id"] == frm), None) if frm else None
         if parent:
             peer_claim(parent, p["id"], "claim")
+        # cross-channel deconfliction: same task already running on delegate/consult?
+        if (err := self._collab_intent_check(a["task"], "peer")):
+            return err
         # dedup an identical in-flight peer call (same target + same task)
         # - the model sometimes emits it twice in one step and run_calls fires both
         # in parallel; the second one waits on the first instead of re-firing.
@@ -773,6 +807,7 @@ class Agent:
             # release the claim while the runner's turn is still in flight
             if parent and is_runner:
                 peer_claim(parent, p["id"], "release")
+            self._collab_intent_release(a["task"])
 
     def _tool_look(self, a, blk):
         """Load an image file as a user-message part for the NEXT request.
