@@ -301,11 +301,11 @@ TOOLS = [
          path="Path", content="Full content"),
     tool("edit_file", "Replace exactly one occurrence of old with new.",
          path="Path", old="Text to replace", new="Replacement"),
-    tool("grep", f"Regex search (ripgrep); 'file:line: text' (dir) or 'line: text' (file), "
-                 f"max {GREP_MAX_COUNT} matches/file. Cheaper than read_file.",
+    tool("grep", f"Regex search (ripgrep); 'file:line: text' (dir) / 'line: text' (file), "
+                 f"max {GREP_MAX_COUNT}/file. Cheaper than read_file.",
          opt=("path",), pattern="Regex pattern", path="File or directory (default: cwd)"),
     tool("recall", "Keyword search over PAST sessions (7 days, FTS5 bm25). "
-                   "Returns '[ts] role: text' hits. Not for file search - use grep.",
+                   "Use for 'what was done last week?'. Returns '[ts] role: text' hits. Not for file search - use grep.",
          query="Keywords or short phrase to search for"),
     tool("look", f"Load an image into model context (JPEG/PNG/WebP, max "
                  f"{LOOK_MAX_BYTES // (1024 * 1024)} MB). One request, then replaced by a placeholder. "
