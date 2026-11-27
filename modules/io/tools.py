@@ -236,7 +236,7 @@ def write_file(path, content, stop=None):
     p.parent.mkdir(parents=True, exist_ok=True)
     with file_lock(p):  # flock serializes inter- AND intra-process; one lock layer
         atomic_write(p, content)
-    return f"wrote {len(content)} chars to {p}"
+    return "ok"
 def edit_file(path, old, new):
     if not old:
         return "error: old text must not be empty"

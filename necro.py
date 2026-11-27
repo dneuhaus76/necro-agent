@@ -292,28 +292,24 @@ def tool(name, desc, opt=(), types=None, **props):
         "type": "object", "required": [k for k in props if k not in opt],
         "properties": {k: {"type": types.get(k, "string"), "description": v} for k, v in props.items()}}}}
 TOOLS = [
-    tool("bash", f"Run a shell command ({BASH_TIMEOUT} s timeout). Output capped at {TOOL_OUT_CAP} chars. "
-                 "stderr merged into stdout. Each call starts in the process working dir (cd does not persist between calls).",
+    tool("bash", f"Shell ({BASH_TIMEOUT}s timeout, cap {TOOL_OUT_CAP}). stderr→stdout. cwd per call.",
                  command="Shell command"),
     tool("read_file", "Read a text file, optionally a line range.", opt=("offset", "limit"),
          types={"offset": "integer", "limit": "integer"},
-         path="File path", offset="First line, 1-based (default 1)", limit="Max lines (default: all)"),
-    tool("write_file", "Write (overwrite) a file, creating parent directories as needed.",
-         path="File path", content="Full content"),
+         path="Path", offset="First line (1-based)", limit="Max lines"),
+    tool("write_file", "Write (overwrite) a file, creating parent dirs.",
+         path="Path", content="Full content"),
     tool("edit_file", "Replace exactly one occurrence of old with new.",
-         path="File path", old="Text to replace", new="Replacement"),
-    tool("grep", f"Search files with a regex (ripgrep); returns 'file:line: text' (dir) or 'line: text' (single file), "
-                 f"max {GREP_MAX_COUNT} matches per file. Cheaper than read_file.",
+         path="Path", old="Text to replace", new="Replacement"),
+    tool("grep", f"Regex search (ripgrep); 'file:line: text' (dir) or 'line: text' (file), "
+                 f"max {GREP_MAX_COUNT} matches/file. Cheaper than read_file.",
          opt=("path",), pattern="Regex pattern", path="File or directory (default: cwd)"),
-    tool("recall", "Keyword search over PAST sessions (last 7 days): finds earlier user/agent/tool messages "
-                   "matching the query (OR semantics, ranked by relevance). Returns '[ts] role: text' hits. "
-                   "Use to remember what was done or decided in previous sessions "
-                   "('what was done last week?'). Not for searching files - use grep for that.",
+    tool("recall", "Keyword search over PAST sessions (7 days, FTS5 bm25). "
+                   "Returns '[ts] role: text' hits. Not for file search - use grep.",
          query="Keywords or short phrase to search for"),
-    tool("look", "Load an image into the model context (JPEG/PNG/WebP, max "
-                 f"{LOOK_MAX_BYTES // (1024 * 1024)} MB). The image is sent to the model for one "
-                 "request, then replaced by a text placeholder. Use to view screenshots, diagrams, "
-                 "photos. Not for GIF/BMP.",
+    tool("look", f"Load an image into model context (JPEG/PNG/WebP, max "
+                 f"{LOOK_MAX_BYTES // (1024 * 1024)} MB). One request, then replaced by a placeholder. "
+                 "Not for GIF/BMP.",
          path="Image file path"),
 ]
 # delegate/consult descriptions end with the agent list; the list is rebuilt on

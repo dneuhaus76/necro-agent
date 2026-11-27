@@ -91,7 +91,7 @@ def test_write_file_atomic(tmp_path):
     """Bug 6: write via temp + rename, no .tmp leftover."""
     p = tmp_path / "sub" / "f.txt"
     r = tools.write_file(str(p), "content")
-    assert r.startswith("wrote")
+    assert r == "ok"
     assert p.read_text() == "content"
     assert not (tmp_path / "sub" / "f.txt.tmp").exists()
     r = tools.edit_file(str(p), "content", "changed")
