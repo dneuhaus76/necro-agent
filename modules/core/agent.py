@@ -670,6 +670,41 @@ class Agent:
                 return "[local fallback - consulted model unreachable] " + self.complete(local)
             return "[local fallback - consulted model unreachable]"
 
+    def _collab_fallback(self, task, blk, origin):
+        """Cross-channel fallback: when the primary channel (origin) is unavailable,
+        try delegate (best online swarm agent), then consult. Returns a result string
+        on success, None if no fallback channel is available."""
+        # try delegate: pick the first online swarm agent
+        for ag in self.swarm:
+            if self._swarm_precheck(ag):
+                continue  # offline, skip
+            if (err := self._self_target_err(ag, "delegate")):
+                continue
+            log = (lambda t: self.app.append(blk, "\n" + t)) if blk is not None else (lambda t: None)
+            log(f"[fallback {origin} -> delegate] '{ag['model']}'")
+            self._deleg_sub += 1 if self._cur_depth > 0 else 0
+            try:
+                res = self.delegate(ag, task, blk, depth=self._cur_depth + 1)
+                return f"[fell back from {origin} to delegate '{ag['model']}'\n" + str(res)
+            except Exception as e:
+                log(f"[fallback {origin} -> delegate] '{ag['model']}' failed ({type(e).__name__}: {e})")
+                continue
+        # try consult: pick the first online swarm agent
+        for ag in self.swarm:
+            if self._swarm_precheck(ag):
+                continue
+            if (err := self._self_target_err(ag, "consult")):
+                continue
+            log = (lambda t: self.app.append(blk, "\n" + t)) if blk is not None else (lambda t: None)
+            log(f"[fallback {origin} -> consult] '{ag['model']}'")
+            try:
+                res = self.consult(ag, task, blk)
+                return f"[fell back from {origin} to consult '{ag['model']}'\n" + str(res)
+            except Exception as e:
+                log(f"[fallback {origin} -> consult] '{ag['model']}' failed ({type(e).__name__}: {e})")
+                continue
+        return None
+
     def _tool_peer(self, a, blk):
         from modules.io.api import (peer_instances, peer_prompt, peer_health, peer_busy, OWN_ID,
                                     peer_claim, peer_excluded_ids)
@@ -683,7 +718,12 @@ class Agent:
         ps = [x for x in peer_instances() if x["id"] != OWN_ID and x["id"] != frm and x["id"] not in excl]
         if not ps:
             extra = f" (excluded grandchildren: {', '.join(sorted(excl))})" if excl else ""
-            return f"error: no sibling NECRO instance found{extra}"
+            # cross-channel fallback: peer -> delegate -> consult (documented in
+            # NECRO.md; previously a hard error with no fallback)
+            fb = self._collab_fallback(a.get("task", ""), blk, "peer")
+            if fb is not None:
+                return fb
+            return f"error: no sibling NECRO instance found{extra} (no delegate/consult fallback available)"
         p = next((x for x in ps if x["id"] == a.get("instance")), None)
         if p is None and a.get("instance") in excl:
             return f"error: peer {a['instance']} is a grandchild (claimed by a child) - route via your child"
@@ -702,7 +742,11 @@ class Agent:
         app.add("info", f"peer hop {hops}: {OWN_ID or '?'} -> {p['id']}")  # chain trace
         _, err = peer_health(p)  # reachability check before sending a big task
         if err:
-            return f"error: peer {p['id']} not reachable ({err})"
+            # cross-channel fallback: the selected peer is unreachable, try delegate/consult
+            fb = self._collab_fallback(a.get("task", ""), blk, f"peer {p['id']}")
+            if fb is not None:
+                return fb
+            return f"error: peer {p['id']} not reachable ({err}) (no delegate/consult fallback available)"
         # no busy check - the peer queues the turn (waits for the running one)
         # remaining chain wall-clock (set by the peer-turn worker that runs
         # this turn) - None on a direct call from a local turn (the receiver's own
