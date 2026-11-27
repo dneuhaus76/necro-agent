@@ -155,6 +155,7 @@ class Agent:
         # peer AND delegate AND consult simultaneously (per-channel dedup keys
         # are in different namespaces and never collide across channels)
         self._collab_intent = {}  # type: dict[str, str]  # sha1(task) -> channel name
+        self._precheck_cache = {}  # {(url, model): (up: bool, ts: float)} - 10s TTL
         self._cur_ep = None  # (base, model) of the running sub-agent loop, None = main agent
         self.peer_max_hops = peer_max_hops  # dispatch guard: peer_turn_tools() hides the tool, this refuses it
         # look tool: images waiting for the next request. A list, not a single
@@ -597,14 +598,25 @@ class Agent:
         request on a dead host (consult has no fallback)."""
         return (f"error: swarm agent '{ag['model']}' is offline ({why}) - retry later")
 
+    _PRECHECK_TTL = 10
+
     def _swarm_precheck(self, ag):
         """pre-flight before delegate/consult: trust a fresh 'up' from the
         background check; otherwise do a live TCP port check (ping may be
         blocked, a TCP connect is not). Returns None if the agent is up,
-        else an error string."""
-        if self.swarm_up.get((ag["url"], ag["model"])) is True:
+        else an error string. Results are cached for 10s to avoid redundant
+        TCP checks in fallback loops."""
+        key = (ag["url"], ag["model"])
+        now = time.monotonic()
+        c = self._precheck_cache.get(key)
+        if c is not None and now - c[1] < self._PRECHECK_TTL:
+            return None if c[0] else self._swarm_offline_err(ag, "port check (cached)")
+        if self.swarm_up.get(key) is True:
+            self._precheck_cache[key] = (True, now)
             return None
-        if port_open(ag["url"]):
+        up = port_open(ag["url"])
+        self._precheck_cache[key] = (up, now)
+        if up:
             return None
         return self._swarm_offline_err(ag, "port check")
 
