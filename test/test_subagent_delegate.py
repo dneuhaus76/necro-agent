@@ -133,10 +133,9 @@ def test_worker_prompt_has_skills_hint():
     """the skills index lives in the agent home; a rooted join dropped it and the
     hint never appeared."""
     import os
-    from modules.ui.subagent import SKILLS_INDEX
+    from modules.ui.subagent import SKILLS_INDEX, subagent_prompt
     assert os.path.exists(SKILLS_INDEX), SKILLS_INDEX  # the fixed path must resolve
-    from modules.ui.subagent import subagent_prompt
-    p = subagent_prompt("M", "/w", skills_index="/home/appuser/agent/skills/INDEX.md")
-    assert "Skills: /home/appuser/agent/skills/INDEX.md" in p
+    p = subagent_prompt("M", "/w", skills_index=SKILLS_INDEX)
+    assert f"Skills: {SKILLS_INDEX}" in p
     # a missing index stays silent (lean prompt for projects without skills)
     assert "Skills:" not in subagent_prompt("M", "/w", skills_index="/nope/INDEX.md")

@@ -16,4 +16,4 @@ def expand(cmd, rest=""):
     t = TEMPLATES.get(cmd)
     if t is None:
         return None
-    return (t.rstrip() + " " + rest).strip() if rest else t
+    return (t.rstrip() + " " + rest).strip() if rest else t.rstrip()
