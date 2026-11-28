@@ -1,4 +1,4 @@
-"""Telegram bot command menu: setMyCommands on startup, /tg_menu_update|/tg_menu_remove,
+"""Telegram bot command menu: /tg_menu_update|/tg_menu_remove (no push at startup),
 and the commands the Telegram side answers itself (/model, /status, ...).
 
 The menu is an SSOT list (TG_COMMAND_SPECS): it feeds the client's '/' menu AND
@@ -179,3 +179,11 @@ def test_tui_tg_menu_without_telegram(monkeypatch):
     app = _app(monkeypatch)
     app.tg = None
     assert app.tg_menu_update().startswith("tg_menu_update: Telegram is off")
+
+
+def test_startup_does_not_push_the_menu():
+    """The menu push is a user action (/tg_menu_update), not a startup side
+    effect: it overwrites a manually edited menu on every start."""
+    import inspect
+    for fn in (necro.main, necro.startup_info):
+        assert "set_my_commands" not in inspect.getsource(fn), fn.__name__

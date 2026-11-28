@@ -30,10 +30,11 @@ Peers discover each other via **discovery files** in `/tmp/necro/`
 
 1. **Startup:** each instance writes its file atomically (tmp +
    `os.replace`, mode 0600 — it carries the token):
-   `{id, host, ip, port, token, peer_turn_timeout_s, pid, cwd, model?, url?}`.
-   `model`/`url` are optional (older instances lack them); they are
-   refreshed after a `/model` switch so a parent never sees a stale model
-   name.
+   `{id, host, ip, port, token, peer_turn_timeout_s, pid, cwd, model?, url?, tools?}`.
+   `model`/`url`/`tools` are optional (older instances lack them);
+   `model` is refreshed after a `/model` switch so a parent never sees a
+   stale model name. `tools` lists the tool names, so a caller routes by
+   capability instead of guessing.
 2. **Lookup:** `peer_instances()` globs all `necro-*.json` files and checks
    reachability:
    - **Local peers** (same IP): PID liveness check via `os.kill(pid, 0)`;
@@ -73,9 +74,12 @@ When the agent invokes the `peer` tool:
    twice in one step and `run_calls` fires both in parallel. A generation
    counter closes the stale-result race (a waiter can only wake on the run
    it observed starting).
-5. **POST** with `{task, from, hops, budget_left?}`. The task is prefixed
+5. **POST** with `{task, from, hops, cwd, budget_left?}`. `cwd` is the
+   caller's working dir: the receiver `chdir`s into it for the turn and
+   restores its own dir afterwards, so a relative path means the same file
+   on both sides. A missing dir is skipped, not raised. The task is prefixed
    `You are sibling of [<parent id>] – don't peer back, I'm waiting for
-   your final answer.`
+   your final answer.` plus the `NEED:` rule (see Dialog below).
 6. **Caller timeout:** the PEER decides how long its turn may run — its
    discovery file carries its own `peer_turn_timeout_s`. The caller timeout is
    `2 * peer_turn_timeout_s + 30` (queue wait + turn), capped by the remaining
@@ -95,6 +99,15 @@ When the agent invokes the `peer` tool:
    `trim_tool_results()`) — only messages created during THIS turn are
    returned. No reply this turn → `(aborted: <reason>)` when the turn
    recorded an error, else `(no output)`.
+
+## Dialog (`NEED:` protocol)
+
+A peer reply that needs a fact ends with `NEED: <question>`. The caller
+answers it and calls `peer` again with the same task plus the answer. No
+server state and no round counter on either side: the caller's turn loop
+(`turn_max_steps`) bounds the rounds, and both sides learn the protocol from
+the text they already receive (tool description on the caller, task prefix on
+the receiver).
 
 ## Chain Budget (multi-hop)
 

@@ -203,7 +203,7 @@ def test_peer_worker_sets_event_when_turn_raises(tmp_path, monkeypatch):
     try:
         ev = threading.Event()
         # enqueue a peer turn the worker will pick up
-        app._peer_queue.put(({"content": "task"}, "frm", ev, 1, None))
+        app._peer_queue.put(({"content": "task"}, "frm", ev, 1, None, ""))
         # the worker's finally block must set ev even though turn() raised
         assert ev.wait(timeout=3), "event was not set after turn() raised"
     finally:

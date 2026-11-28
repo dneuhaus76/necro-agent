@@ -185,6 +185,17 @@ def peer_claim(inst, child_id, op="claim", timeout=2):
             return r.status == 200
     except Exception:
         return False
+def _enter_cwd(cwd):
+    """chdir into the caller's dir. Returns the dir to restore, or None when the
+    dir is absent (a vanished mount must not kill the turn) or already current."""
+    if not cwd or cwd == os.getcwd() or not os.path.isdir(cwd):
+        return None
+    prev = os.getcwd()
+    try:
+        os.chdir(cwd)
+    except OSError:
+        return None
+    return prev
 def peer_prompt(inst, task, timeout=None, hops=1, budget_left=None):
     """one-shot peer prompt call (HTTP POST /api/prompt). Returns the result
     string or an error string - the caller (run_tool) just forwards it.
@@ -208,7 +219,9 @@ def peer_prompt(inst, task, timeout=None, hops=1, budget_left=None):
             timeout = PEER_TURN_TIMEOUT_FALLBACK * 2 + 30  # malformed value in the discovery file
         if budget_left is not None:
             timeout = min(timeout, budget_left + 30)  # the chain budget wins
-    body = {"task": task, "from": OWN_ID, "hops": hops}
+    # cwd travels with the task: the peer resolves relative paths against its own
+    # dir otherwise, and a silent wrong file is worse than a failed call
+    body = {"task": task, "from": OWN_ID, "hops": hops, "cwd": os.getcwd()}
     if budget_left is not None:
         body["budget_left"] = budget_left
     req = urllib.request.Request(f"http://{host}:{inst['port']}/api/prompt",
@@ -225,12 +238,15 @@ def peer_prompt(inst, task, timeout=None, hops=1, budget_left=None):
     return f"[peer {inst['id']}] {o['result']} ({o.get('tool_calls', 0)} tool calls)"
 class PeerAPI:
     def __init__(self, app, host="127.0.0.1", port=0, peer_turn_timeout=PEER_TURN_TIMEOUT_FALLBACK,
-                 model=None, url=None):
+                 model=None, url=None, tools_list=None):
         """host/port configurable: Docker needs 0.0.0.0 + a fixed, exposed port.
         peer_turn_timeout (s): max wall time of a peer turn (watchdog + HTTP waits).
-        model/url: published in the discovery file so a parent sees which model a
-        sibling runs (None = omit, older instances do not have the fields)."""
+        model/url/tools_list: published in the discovery file so a caller sees which
+        model a sibling runs and what it can do (None = omit, older instances do not
+        have the fields)."""
         self.model, self.url = model, url
+        # tool names, not schemas: the caller routes by capability, not by signature
+        self.tools_list = list(tools_list or [])
         global OWN_ID, PEER_CLAIM_TTL
         self.app = app
         self.peer_turn_timeout = peer_turn_timeout
@@ -283,6 +299,8 @@ class PeerAPI:
             d["model"] = self.model
         if self.url:
             d["url"] = self.url
+        if self.tools_list:  # a peer may install tools itself - capability must be visible
+            d["tools"] = self.tools_list
         # 0600: the discovery file carries the peer token, /tmp is shared
         tools.atomic_write(self.path, json.dumps(d), mode=0o600)
 
@@ -290,7 +308,7 @@ class PeerAPI:
         """Drain the incoming peer-turn queue - one turn at a time, in order."""
         while not self._stop.is_set():
             try:  # timeout, so close() is noticed instead of waiting for the next peer turn
-                msg, frm, ev, hops, budget_left = self.app._peer_queue.get(timeout=0.2)
+                msg, frm, ev, hops, budget_left, cwd = self.app._peer_queue.get(timeout=0.2)
             except queue.Empty:
                 continue
             task = msg["content"]
@@ -338,9 +356,16 @@ class PeerAPI:
                 self.app.stop.set()
             watchdog = threading.Timer(tmo, _wd_fire)
             watchdog.start()
+            prev_cwd = _enter_cwd(cwd)  # relative paths must mean the caller's dir
             try:
                 self.app.turn(done=ev)
             finally:
+                if prev_cwd:
+                    try:
+                        os.chdir(prev_cwd)
+                    except OSError:
+                        pass
+                    self.app._note_cwd()  # the system prompt names the working dir
                 ev.set()  # a turn that raised must not leave the HTTP handler waiting forever
                 watchdog.cancel()
                 self.app._peer_turn = False  # reset for the next local/peer turn
@@ -415,6 +440,7 @@ def _make_handler(api):
                 frm = d.get("from") or "?"  # sender's id (own id would be a lie)
                 hops = d.get("hops", 1)  # hop number of the receiving turn
                 budget_left = d.get("budget_left")  # remaining chain wall-clock
+                cwd = d.get("cwd") or ""  # caller dir - relative paths must mean the same thing
             except ValueError:
                 return self._ok(400, {"error": "invalid JSON"})
             app = api.app
@@ -435,7 +461,7 @@ def _make_handler(api):
             # The message dict is passed by reference: a queued turn's user message
             # must already be in the context when ITS turn runs (not the next one's).
             ev = threading.Event()
-            app._peer_queue.put((msg, frm, ev, hops, budget_left))
+            app._peer_queue.put((msg, frm, ev, hops, budget_left, cwd))
             ev.wait(timeout=api.peer_turn_timeout)
             # only messages of THIS turn - a turn that ended without a new assistant
             # reply (error/abort/timeout) must return '(no output)', not a stale reply

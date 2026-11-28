@@ -4,7 +4,7 @@ import codecs, json, os, re, select, signal, socket
 import sys, termios, threading, time, tty
 from pathlib import Path
 from types import SimpleNamespace
-VERSION = "0.1.051"  # format: MAJOR.MINOR.PATCH (PATCH 3-stellig, 0-gepaddet)
+VERSION = "0.1.052"  # format: MAJOR.MINOR.PATCH (PATCH 3-stellig, 0-gepaddet)
 def load_cfg():
     """necro.cfg (JSON); env vars take precedence over every value in the file.
     Search order: cwd wins over the script dir (a project-local cfg overrides the
@@ -368,7 +368,10 @@ PEER_TOOL = tool("peer", "Delegate a full agent turn to a sibling NECRO instance
                   "(own context, own model - it runs the task in its own UI and returns the final reply). "
                   "Use for parallel work or when the sibling has a different model. "
                   "If the peer is busy, your task is queued and runs after the current turn. "
-                  "Returns an error if the peer is offline - retry later in that case. Instances: (none)",
+                  "Returns an error if the peer is offline - retry later in that case. "
+                  "If the reply ends with 'NEED: <question>' the peer lacked a fact - answer it and "
+                  "call peer again with the same task plus your answer. Same dialog, max 3 rounds. "
+                  "Instances: (none)",
                   opt=("instance",), task="Self-contained task description",
                   instance="Sibling instance id (default: first available)")
 if REMOTE:  # peer-API / sibling instances are a remote feature - off by default
@@ -404,9 +407,11 @@ def peer_refresh():
     def _line(p):
         b = peer_busy(p)  # True/False/None (unknown, 5 s TTL cache in api.py)
         state = "busy" if b else "idle" if b is False else "status unknown"
-        # model/url are optional (older instances do not publish them)
+        # model/url/tools are optional (older instances do not publish them)
         who = f", {p['model']} @ {p.get('url') or '?'}" if p.get("model") else ""
-        return f"{p['id']} (pid {p['pid']}, {p['cwd']}, {state}{who})"
+        # capability beats guessing: the caller sees what the peer can actually run
+        cap = f", tools: {','.join(p['tools'])}" if p.get("tools") else ""
+        return f"{p['id']} (pid {p['pid']}, {p['cwd']}, {state}{who}{cap})"
     desc = PEER_TOOL["function"]["description"].rsplit("Instances: ", 1)[0] + \
         ("Instances: " + "; ".join(_line(p) for p in ps) if ps
          else "Instances: (none - no sibling NECRO running)")
@@ -488,7 +493,7 @@ class App(KeyHandler, TurnMixin, ViewMixin):
         self.show_tools, self.show_edits = bool(CFG.get("show_tools", True)), bool(CFG.get("show_edits", True))
         self.stop, self.conns = threading.Event(), []  # conns: all open sockets (main + swarm sub-requests)
         self.tg = None  # TelegramBot, set in main() when enabled
-        self.tg_chats = []  # whitelisted chat ids (greeting + run summary)
+        self.tg_chats = []  # whitelisted chat ids (greeting + stranger alert)
         self.peer = None  # PeerAPI, set in main()
         self.peer_tag = PEER_TAG  # peer-line prefix for the Peer-API (modules/io/api.py)
         self.model = MODEL  # live model (switchable via /model); module MODEL is the startup value
@@ -834,28 +839,6 @@ class App(KeyHandler, TurnMixin, ViewMixin):
         ack = "✓" + (f" ({chat_id} in whitelist)" if str(chat_id) in TG_CHATS else "")
         self.tg.send(chat_id, ack)
         self._start_turn(f"[telegram:{sender}] {text}" if sender else f"[telegram] {text}", text, chat_id)
-    def tg_run_summary(self):
-        """Run summary to the whitelisted chats when the app quits -
-        status (turns, context) + the last VERDICT line from log/log.md."""
-        if self.tg is None or not self.tg_chats:
-            return
-        verdict = ""
-        try:
-            from modules.core.filelock import file_lock  # log.md is written via write_file/edit_file
-            with file_lock(Path(__file__).resolve().parent / "log" / "log.md"):
-                log = (Path(__file__).resolve().parent / "log" / "log.md").read_text(encoding="utf-8")
-            # anchored to '- VERDICT:' at line start: prose that merely mentions
-            # 'VERDICT:' (changelog entries) must not count as a verdict line
-            for ln in log.splitlines():  # no break: the LAST verdict line is the current one
-                if re.match(r"-\s*VERDICT:", ln):
-                    verdict = ln.strip().lstrip("- ").strip()
-        except OSError:
-            pass
-        msg = f"run finished: turn {self.turns}, context {self.ctx_used}/{self.ctx} tokens"
-        if verdict:
-            msg += f"\n{verdict}"
-        for cid in self.tg_chats:
-            self.tg.send(cid, msg)
     def poll_tg(self):
         """One Telegram poll (event loop): deliver a queued message as a turn.
         Safe when Telegram is disabled (self.tg is None) - the guard is what
@@ -918,7 +901,6 @@ def startup_info(app):
             app._peer_status_started = True
             threading.Thread(target=peer_status_loop, args=(app,), daemon=True).start()
     if app.tg is not None:
-        app.add("info", "Telegram: commands registered (setMyCommands)")
         app.add("info", "Telegram: active (long polling, api.telegram.org)", color=TELEGRAM)  # necro_telegram
 def poll_timeout(app):
     """select slice of the main loop. A busy turn must see keys within 50 ms so an
@@ -945,7 +927,8 @@ def main():
         from modules.io.api import PeerAPI  # peer discovery + HTTP API
         # model/url are published in the discovery file (a parent sees which model a sibling runs)
         app.peer = PeerAPI(app, host=PEER_HOST, port=PEER_PORT, peer_turn_timeout=PEER_TURN_TIMEOUT_S,
-                           model=app.model, url=BASE_URL)
+                           model=app.model, url=BASE_URL,
+                           tools_list=[t["function"]["name"] for t in TOOLS])
         peer_refresh()
     if tg_enabled:
         token = os.environ.get("NECRO_TELEGRAM_TOKEN") or CFG.get("telegram_token")
@@ -956,10 +939,10 @@ def main():
             app.tg = TelegramBot(token, fmt=str(CFG.get("telegram_format", "markdown")).lower(),
                                  rich=str(CFG.get("telegram_rich", "auto")).lower(),
                                  whitelist=TG_CHATS)  # stranger routing + token guard
-            # register the command menu with Telegram (client '/' menu); best effort
-            if not app.tg.set_my_commands(TG_COMMAND_SPECS):
-                app.add("warn", "Telegram: setMyCommands failed (menu not updated)")
-            app.tg_chats = TG_CHATS  # run summary + stranger alerts
+            # the command menu is NOT pushed at startup: Telegram keeps the last
+            # menu, and a silent push on every start overwrites a manual change.
+            # The user pushes it on demand with /tg_menu_update.
+            app.tg_chats = TG_CHATS  # stranger alerts
             # once on (re)start, greet the whitelisted chats so the user knows the bot is up
             def _tg_greet():
                 emblem = load_emblem()  # emblem as greeting (preformatted); fallback text
@@ -1003,7 +986,6 @@ def main():
                 app.draw()
                 app.dirty = False
     finally:
-        app.tg_run_summary()  # run summary (status + VERDICT) to telegram
         if app.peer is not None:
             app.peer.close()
         app.sessions.close()  # checkpoint the WAL, release the sqlite handle

@@ -809,7 +809,9 @@ class Agent:
         # in parallel; the second one waits on the first instead of re-firing.
         # role prefix - the sibling knows who its parent is and that it
         # must not peer back (the parent is blocked waiting for its answer).
-        task = f"You are sibling of [{OWN_ID}] – don't peer back, I'm waiting for your final answer.\n\n{a['task']}"
+        task = (f"You are sibling of [{OWN_ID}] – don't peer back, I'm waiting for your final answer. "
+                f"If you lack a fact you need, end your reply with 'NEED: <question>' and I will "
+                f"answer it and call you again. Otherwise give your final answer.\n\n{a['task']}")
         key = (p["id"], hashlib.sha1(task.encode()).hexdigest())
         try:
             res, is_runner = _peer_call_dedup(self._peer_inflight, self._peer_inflight_guard, key, lambda: peer_prompt(p, task, hops=hops, budget_left=budget))

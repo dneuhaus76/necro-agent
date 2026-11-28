@@ -48,9 +48,10 @@ the command (`/model@necro_bot x`) - `tg_command()` strips it.
 
 The command list is a single source (`TG_COMMAND_SPECS` in
 `modules/ui/telegram_dispatch.py`, the whole command vocabulary lives there): the
-`/help` text is derived from it, and the same list is pushed to Telegram at
-startup via `setMyCommands` (best effort — a failure only logs a warning).
-Telegram shows the entries in its own `/` menu.
+`/help` text is derived from it. Pushing it to Telegram (`setMyCommands`) is
+deliberate, not automatic: the user runs `/tg_menu_update` from the TUI or the
+chat. A push on every start would overwrite a manually edited menu. Telegram
+shows the entries in its own `/` menu.
 
 The Bot API allows a description of **256** chars, but the client shows it in a
 narrow column and cuts the text itself. So the limit is a *style* rule, not an
@@ -62,7 +63,7 @@ A name that violates the API pattern (`[a-z0-9_]`, <= 32) is skipped, because
 one bad entry makes Telegram reject the whole menu.
 
 The TUI answers `/tg_menu_update` and `/tg_menu_remove` with the same functions, so the menu
-can be refreshed from the terminal too.
+is pushed and cleared from the terminal.
 
 ## Progress feedback
 
