@@ -4,7 +4,7 @@ import codecs, json, os, re, select, signal, socket
 import sys, termios, threading, time, tty
 from pathlib import Path
 from types import SimpleNamespace
-VERSION = "0.1.052"  # format: MAJOR.MINOR.PATCH (PATCH 3-stellig, 0-gepaddet)
+VERSION = "0.1.053"  # format: MAJOR.MINOR.PATCH (PATCH 3-stellig, 0-gepaddet)
 def load_cfg():
     """necro.cfg (JSON); env vars take precedence over every value in the file.
     Search order: cwd wins over the script dir (a project-local cfg overrides the
@@ -190,7 +190,7 @@ MARK_TOOL = "▸"
 TOOL_EMOJI = dict(_palette.EMOJI)
 if isinstance(CFG.get("tool_emoji"), dict):
     TOOL_EMOJI.update({k: v for k, v in CFG["tool_emoji"].items() if isinstance(v, str)})
-PEER_TAG = TOOL_EMOJI["peer"] + " peer"  # peer-line prefix (detection + Peer-API); default via SSOT (palette.EMOJI), cfg 'tool_emoji' overrides
+PEER_TAG = TOOL_EMOJI["peer"]  # peer-line prefix (detection + Peer-API); default via SSOT (palette.EMOJI), cfg 'tool_emoji' overrides
 QUEUED_TAG = TOOL_EMOJI["queued"] + " queued"  # queued-prompt head line (detection + render; view.py paints it MUTED)
 from modules.ui.render import MUTED, TELEGRAM, ACCENT  # noqa: E402
 # DB lives in data/ (WAL mode creates -wal/-shm side files that would clutter the project root)
