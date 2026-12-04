@@ -1,14 +1,11 @@
-"""a peer turn must carry an explicit sibling-context line, not just the
-[frm] prefix the model has to infer the relationship from. The worker builds the
-user message as:
+"""a peer turn carries the sibling context in the task string itself (the sender
+prepends 'You are sibling of [OWN_ID] – don't peer back.'). The receiver builds
+the user message as:
 
-    {peer_tag} [{frm}]
-    {task}
+    {peer_tag} {task}
 
-The [frm] prefix alone carries the sibling context (an earlier redundant
-'Act as sibling of {frm}' line was removed). peer_tag stays line 1 for UI
-detection. frm is the DIRECT caller (the sibling this turn is for) - no
-original-sender tracking. The task text itself must stay intact (payload)."""
+peer_tag is the first token on line 1 for UI detection. The task text must stay
+intact (payload)."""
 import json
 import threading
 import time
@@ -71,32 +68,29 @@ def _last_user(app):
 
 
 def test_peer_turn_carries_sibling_context(tmp_path, monkeypatch):
-    """the user message the model sees must contain the explicit sibling line."""
+    """the user message must start with the peer tag for UI detection."""
     api_mod, p, app = _fixture(tmp_path, monkeypatch)
     app.reply = "ok"
     status, body = _post(p, "review the peer code", frm="abcd1234")
     assert status == 200
     assert body["result"] == "ok"
     user = _last_user(app)
-    assert "Act as sibling of abcd1234." not in user  # redundant line removed
-    assert "[abcd1234]" in user
+    assert user.startswith(app.peer_tag)  # peer tag is first token
 
 
 def test_peer_turn_task_text_intact(tmp_path, monkeypatch):
-    """the task payload must survive the context line unchanged (as its own line)."""
+    """the task payload must survive the peer-tag prefix unchanged."""
     api_mod, p, app = _fixture(tmp_path, monkeypatch)
     app.reply = "ok"
     task = "review the peer code"
     _post(p, task, frm="abcd1234")
     user = _last_user(app)
-    # the task is the second line, verbatim - the context line is prepended, not merged
-    assert user.split("\n", 1)[1] == task
-    # the context line comes first and starts with the peer tag (detection + rendering)
-    assert user.startswith(app.peer_tag)
+    # the task follows the peer tag on the same line
+    assert user == f"{app.peer_tag} {task}"
 
 
 def test_peer_turn_unknown_sender(tmp_path, monkeypatch):
-    """a POST without 'from' falls back to '?' - the context line still forms."""
+    """a POST without 'from' still works - the peer tag prefix is present."""
     api_mod, p, app = _fixture(tmp_path, monkeypatch)
     app.reply = "ok"
     req = urllib.request.Request(
@@ -106,4 +100,4 @@ def test_peer_turn_unknown_sender(tmp_path, monkeypatch):
     with urllib.request.urlopen(req, timeout=10) as r:
         assert r.status == 200
     user = _last_user(app)
-    assert "Act as sibling of ?." not in user  # redundant line removed
+    assert user.startswith(app.peer_tag)

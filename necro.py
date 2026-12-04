@@ -4,12 +4,23 @@ import codecs, json, os, re, select, signal, socket
 import sys, termios, threading, time, tty
 from pathlib import Path
 from types import SimpleNamespace
-VERSION = "0.1.053"  # format: MAJOR.MINOR.PATCH (PATCH 3-stellig, 0-gepaddet)
+def _read_version() -> str:
+    """Read the version from the VERSION file next to this script."""
+    p = Path(__file__).resolve().parent / "VERSION"
+    try:
+        v = p.read_text().strip()
+    except OSError:
+        sys.exit(f"necro: VERSION file not found: {p}")
+    if not v:
+        sys.exit(f"necro: VERSION file is empty: {p}")
+    return v
+
+VERSION = _read_version()  # format: MAJOR.MINOR.PATCH (PATCH 3-stellig, 0-gepaddet)
 def load_cfg():
     """necro.cfg (JSON); env vars take precedence over every value in the file.
-    Search order: cwd wins over the script dir (a project-local cfg overrides the
-    installed one). The first file found is used, the other is not merged."""
-    for d in (Path.cwd(), Path(__file__).resolve().parent):
+    Search order: cwd > script dir > home. The first file found is used,
+    the others are not merged. No recursive search."""
+    for d in (Path.cwd(), Path(__file__).resolve().parent, Path.home()):
         p = d / "necro.cfg"
         if p.is_file():
             try:
@@ -262,15 +273,12 @@ def _load_md(filename):
             t = os.path.expandvars(p.read_text(errors="replace").strip())
             return str(p), (t[:CONTENT_CAP] + "\n…[truncated]") if len(t) > CONTENT_CAP else t
     return None, ""
-# NECRO.md takes precedence: if it exists it IS the project context. In that case
-# AGENTS.md is intentionally NOT loaded (SYSTEM = base + NECRO.md only).
-NECRO_MD_PATH, NECRO_MD = _load_md("NECRO.md")
+# Context files: AGENTS.md first, then NECRO.md. Both are loaded and concatenated
+# in that order (no recursive search - only cwd and script dir are checked).
 AGENTS_MD_PATH, AGENTS_MD = _load_md("AGENTS.md")
-# the project context: NECRO.md wins, AGENTS.md is the fallback. ONE tuple for
-# both the main prompt and the sub-agent prompts - a worker that reads a different
-# project document than its caller follows different rules.
-CONTEXT_MD_PATH, CONTEXT_MD = ((NECRO_MD_PATH, NECRO_MD) if NECRO_MD
-                               else (AGENTS_MD_PATH, AGENTS_MD))
+NECRO_MD_PATH, NECRO_MD = _load_md("NECRO.md")
+CONTEXT_MD_PATHS = [p for p in (AGENTS_MD_PATH, NECRO_MD_PATH) if p]
+CONTEXT_MD = "\n\n".join(t for t in (AGENTS_MD, NECRO_MD) if t)
 # pi-style behavioural rules (RULES, modules/ui/subagent.py) steer every model -
 # main and worker - into proven tool usage (search with grep not cat; small unique
 # edit anchors; offset/limit for large reads). One SSOT: a rule the worker does
@@ -283,7 +291,7 @@ SYSTEM = "You are NECRO, a minimal agent in a terminal. " + RULES
 if _skills := skills_hint():  # static per install -> belongs in the cacheable prefix
     SYSTEM += " " + _skills
 if CONTEXT_MD:
-    SYSTEM += f"\n\nProject instructions ({CONTEXT_MD_PATH}):\n{CONTEXT_MD}"
+    SYSTEM += f"\n\nProject instructions ({', '.join(CONTEXT_MD_PATHS)}):\n{CONTEXT_MD}"
 from modules.io.tools import (BASH_TIMEOUT, TOOL_OUT_CAP, GREP_MAX_COUNT,  # SSOT: bash timeout, output cap, grep match cap
                               LOOK_MAX_BYTES)  # SSOT: look size limit (tool description)
 def tool(name, desc, opt=(), types=None, **props):
@@ -508,7 +516,7 @@ class App(KeyHandler, TurnMixin, ViewMixin):
         from modules.core.sessiondb import SessionDB  # turns DB: one row per session, parallel-safe, 7-day pruning
         self.sessions = SessionDB(DB_PATH)
         self.agent = agent_mod.Agent(self, BASE_URL, STEP_TIMEOUT_S, TOOLS, SUB_TOOLS, SWARM, swarm_up,
-                                     CONTEXT_MD, CONTEXT_MD_PATH, auth=CFG.get("auth"),
+                                     CONTEXT_MD, ", ".join(CONTEXT_MD_PATHS), auth=CFG.get("auth"),
                                      subagent_delegate=SUBAGENT_DELEGATE,
                                      subagent_max_depth=SUBAGENT_MAX_DEPTH,
                                      max_output_tokens=MAX_OUTPUT_TOKENS,

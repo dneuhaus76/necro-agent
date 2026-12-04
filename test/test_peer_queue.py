@@ -33,8 +33,8 @@ class FakeApp:
     def turn(self, chat_id=None, done=None):
         # the worker calls add() before turn() - use the last message added by add()
         task = self.messages[-1]["content"] if self.messages else ""
-        # strip the peer tag prefix ("📓 [other]\n<task>") to get the raw task
-        task = task.split("]\n", 1)[-1] if "]\n" in task else task
+        # strip the peer tag prefix ("📓 <task>") to get the raw task
+        task = task.split(" ", 1)[-1] if task.startswith(self.peer_tag) else task
         self.busy = True
         self._running.set()
         time.sleep(0.05)  # short window: the second POST arrives while this turn is busy

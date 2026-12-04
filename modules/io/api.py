@@ -319,10 +319,9 @@ class PeerAPI:
             # time; no qsize() check needed (that would deadlock with 2+ items).
             while self.app.busy:
                 time.sleep(0.2)
-            # the [frm] prefix alone carries the sibling context. frm is the
-            # DIRECT caller (the sibling this turn is for); no original-sender
-            # tracking needed. peer_tag stays line 1 for UI detection.
-            self.app.add("user", f"{self.app.peer_tag} [{frm}]\n{task}")
+            # the task string carries the sibling context (includes [OWN_ID]).
+            # peer_tag is the first token on line 1 for UI detection.
+            self.app.add("user", f"{self.app.peer_tag} {task}")
             self.app.db_sync()
             self.app.stop.clear()
             # peer turn - toolset is built by App.turn from hops (peer tool only

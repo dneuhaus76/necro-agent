@@ -187,11 +187,13 @@ class ViewMixin:
         left = f"{pct:.1f}%/{self.ctx // 1000}k " + (f"(cap {cap})" if cap else "(auto)")
         # status keyed by (url, model) - duplicate names on different hosts stay separate;
         # online models in necro green (ACCENT), offline in the standard dark color
-        right_segs = [("↑%d " % self.scroll, MUTED)] if self.scroll else []
+        right_segs = []
         for a in self.cfg.SWARM:
             up = self.cfg.swarm_up.get((a["url"], a["model"]))
             right_segs.append((" %s:%s" % (a["model"], "on" if up else "off"), ACCENT if up else MUTED))
-        right = fit(" ".join(t for t, _ in right_segs).strip(), max(W - sw(left) - 1, 1))
+        if self.scroll:  # scroll last: least important, trimmed first when space runs out
+            right_segs.append((" ↑%d" % self.scroll, MUTED))
+        right = fit(" ".join(t for t, _ in right_segs), max(W - sw(left), 1))
         # rebuild the colored segments to match the trimmed plain text (fit may cut mid-segment)
         segs, n, rw = [], 0, sw(right)
         for t, c in right_segs:
