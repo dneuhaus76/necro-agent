@@ -205,6 +205,17 @@ def test_peer_claim_single_shot_by_default(api, monkeypatch):
     assert len(calls) == 1
 
 
+import time
+
+
+def _wait_for(pred, timeout=5.0):
+    """Wait until pred() is true (a daemon thread must land its write)."""
+    t0 = time.monotonic()
+    while not pred() and time.monotonic() - t0 < timeout:
+        time.sleep(0.01)
+    assert pred(), "condition not met in time"
+
+
 # ------------------------------------------------------------- agent level
 def _agent_setup(api, monkeypatch, inst):
     api_mod, p, app = api
@@ -255,20 +266,22 @@ def test_tool_peer_excludes_grandchild(api, monkeypatch):
 
 def test_tool_peer_claims_at_parent_in_peer_turn(api, monkeypatch):
     """peer turn from A: calling B claims B at parent A before the call and
-    releases it afterwards (even on error)."""
+    releases it afterwards (even on error). Release runs in a daemon thread, so
+    wait briefly for it to land."""
     inst = [{"id": "A", "pid": 1, "cwd": "/a", "port": 1, "token": "t"},
             {"id": "B", "pid": 2, "cwd": "/b", "port": 2, "token": "t"}]
     api_mod, app, ag, calls, claims = _agent_setup(api, monkeypatch, inst)
     app._peer_from, app._peer_hops = "A", 1
     ag.run_tool({"name": "peer", "args": {"task": "t", "instance": "B"}})
-    assert ("A", "B", "claim") in claims and ("A", "B", "release") in claims
+    _wait_for(lambda: ("A", "B", "claim") in claims and ("A", "B", "release") in claims)
     i_claim = claims.index(("A", "B", "claim"))
     i_release = claims.index(("A", "B", "release"))
     assert i_claim < i_release  # claim before, release after
     # release also on a failed call
     monkeypatch.setattr(api_mod, "peer_prompt", lambda *a, **k: ("error: boom"))
+    n_before = len(claims)
     ag.run_tool({"name": "peer", "args": {"task": "t", "instance": "B"}})
-    assert claims[-1] == ("A", "B", "release")
+    _wait_for(lambda: len(claims) > n_before and claims[-1] == ("A", "B", "release"))
 
 
 def test_tool_peer_no_claim_on_local_turn(api, monkeypatch):
@@ -277,6 +290,30 @@ def test_tool_peer_no_claim_on_local_turn(api, monkeypatch):
     api_mod, app, ag, calls, claims = _agent_setup(api, monkeypatch, inst)
     ag.run_tool({"name": "peer", "args": {"task": "t"}})
     assert calls[-1] == "A" and claims == []
+
+
+def test_tool_peer_release_does_not_block(api, monkeypatch):
+    """A failing release retries in a daemon thread: run_tool must return fast
+    (the answer is already out), the retry lands afterwards."""
+    import threading as _th
+    inst = [{"id": "A", "pid": 1, "cwd": "/a", "port": 1, "token": "t"},
+            {"id": "B", "pid": 2, "cwd": "/b", "port": 2, "token": "t"}]
+    api_mod, app, ag, calls, claims = _agent_setup(api, monkeypatch, inst)
+    # make the release slow (simulates retries with sleeps) but not block us
+    real_claim = api_mod.peer_claim
+
+    def slow_claim(i, child, op="claim", timeout=2):
+        if op == "release":
+            _th.Event().wait(0.3)  # stand-in for the retry sleeps
+        return real_claim(i, child, op, timeout)
+
+    monkeypatch.setattr(api_mod, "peer_claim", slow_claim)
+    app._peer_from, app._peer_hops = "A", 1
+    t0 = time.monotonic()
+    ag.run_tool({"name": "peer", "args": {"task": "t", "instance": "B"}})
+    elapsed = time.monotonic() - t0
+    assert elapsed < 0.25, f"release blocked the tool call for {elapsed:.2f}s"
+    _wait_for(lambda: ("A", "B", "release") in claims)  # retry lands in background
 
 
 # ---------------------------------------------------------- necro level

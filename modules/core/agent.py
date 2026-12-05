@@ -816,9 +816,12 @@ class Agent:
             return res
         finally:
             # release only when THIS call ran the turn: a dedup waiter must not
-            # release the claim while the runner's turn is still in flight
+            # release the claim while the runner's turn is still in flight.
+            # Daemon thread: a failed release retries up to ~7 s and must not
+            # block the tool result (the answer is already out).
             if parent and is_runner:
-                peer_claim(parent, p["id"], "release")
+                threading.Thread(target=peer_claim, args=(parent, p["id"], "release"),
+                                 daemon=True).start()
             self._collab_intent_release(a["task"])
 
     def _tool_look(self, a, blk):
