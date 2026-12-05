@@ -2,7 +2,14 @@
 
 Each line: `Module | Purpose | Public API | Dependencies`
 
-Structure: `modules/core/` (pure logic), `modules/ui/` (rendering/sub-agent), `modules/io/` (outside world: peer/telegram/shell/swarm).
+Structure: `modules/bootstrap/` (config loading + derived settings), `modules/core/` (pure logic), `modules/ui/` (rendering/sub-agent), `modules/io/` (outside world: peer/telegram/shell/swarm).
+
+## bootstrap/ (startup config, imported by necro.py)
+
+| Module | Purpose | Public API | Dependencies |
+|--------|---------|------------|--------------|
+| bootstrap.config | Config loading + pure setting helpers (no module state): read necro.cfg (cwd > script dir > home), int/bool settings (env wins over cfg, fail fast on bad ints), ctx_models cap matching, de_CH number format | `read_version, load_cfg, int_setting, flag_setting, cap_norm, cap_key, cap, num` | json, os, re, sys |
+| bootstrap.settings | Derived startup values in one dataclass (base URL, model, timeouts, peer/swarm switches); validation of base_url/model happens here | `Settings` (dataclass), `build_settings(script_dir)` | bootstrap.config |
 
 ## core/ (pure logic, imported top-level by necro.py)
 

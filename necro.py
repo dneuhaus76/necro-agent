@@ -4,155 +4,75 @@ import codecs, json, os, re, select, signal, socket
 import sys, termios, threading, time, tty
 from pathlib import Path
 from types import SimpleNamespace
-def _read_version() -> str:
-    """Read the version from the VERSION file next to this script."""
-    p = Path(__file__).resolve().parent / "VERSION"
-    try:
-        v = p.read_text().strip()
-    except OSError:
-        sys.exit(f"necro: VERSION file not found: {p}")
-    if not v:
-        sys.exit(f"necro: VERSION file is empty: {p}")
-    return v
+_SCRIPT_DIR = Path(__file__).resolve().parent
+from modules.bootstrap.config import (  # noqa: E402
+    load_cfg as _load_cfg, int_setting as _int_setting, flag_setting as _flag_setting,
+    cap_key as _cap_key, cap as _cap, num, read_version as _read_version_file,
+)
+from modules.bootstrap.settings import build_settings as _build_settings  # noqa: E402
 
-VERSION = _read_version()  # format: MAJOR.MINOR.PATCH (PATCH 3-stellig, 0-gepaddet)
-def load_cfg():
-    """necro.cfg (JSON); env vars take precedence over every value in the file.
-    Search order: cwd > script dir > home. The first file found is used,
-    the others are not merged. No recursive search."""
-    for d in (Path.cwd(), Path(__file__).resolve().parent, Path.home()):
-        p = d / "necro.cfg"
-        if p.is_file():
-            try:
-                data = json.loads(p.read_text())
-            except ValueError as e:
-                print(f"necro: necro.cfg invalid: {e}", file=sys.stderr)
-                continue
-            if not isinstance(data, dict):  # a JSON list/scalar would break CFG.get() later
-                print(f"necro: necro.cfg must be a JSON object: {p}", file=sys.stderr)
-                continue
-            return str(p), data
-    return None, {}
-CFG_PATH, CFG = load_cfg()
+VERSION = _read_version_file(_SCRIPT_DIR)  # format: MAJOR.MINOR.PATCH (PATCH 3-stellig, 0-gepaddet)
+CFG_PATH, CFG = _load_cfg(_SCRIPT_DIR)
+
+
+def _int(env, cfg_key, default):
+    """Int setting from this process's CFG (tests patch the dict in place)."""
+    return _int_setting(env, cfg_key, default, CFG)
+
+
+def _flag(env, cfg_key, default):
+    """Bool setting from this process's CFG (tests patch the dict in place)."""
+    return _flag_setting(env, cfg_key, default, CFG)
 # config validation - warn at startup: a typo in 'base_url' silently falls back
 # to the default, and the wrong server is hard to debug
 from modules.core.config import validate as cfg_validate  # noqa: E402
 for _issue in cfg_validate(CFG):
     print(f"necro: config: {_issue}", file=sys.stderr)
-BASE_URL = os.environ.get("NECRO_BASE_URL", CFG.get("base_url", "http://127.0.0.1:8080/v1"))
-MODEL = os.environ.get("NECRO_MODEL", CFG.get("model", "gemma-4-E2B-it"))
-if not isinstance(MODEL, str) or not MODEL.strip():
-    # fail fast: an empty model id turns every request into a cryptic 400
-    sys.exit("necro: no model set - set 'model' in necro.cfg or NECRO_MODEL")
-if not isinstance(BASE_URL, str) or not BASE_URL.startswith(("http://", "https://")):
-    sys.exit("necro: bad base_url - expect http:// or https:// (cfg 'base_url' / NECRO_BASE_URL)")
-def _int(env, cfg_key, default):
-    """Int setting: env wins over cfg; fail fast with a precise message on bad values.
-    The value is NOT printed (it could be a secret pasted into the wrong env var)."""
-    v = os.environ.get(env)
-    if v is None:
-        v = CFG.get(cfg_key, default)
-    try:
-        return int(v)
-    except (TypeError, ValueError):
-        sys.exit(f"necro: {env} (or cfg '{cfg_key}') is not an integer (got {type(v).__name__})")
 
-TURN_MAX_STEPS = _int("NECRO_TURN_MAX_STEPS", "turn_max_steps", 25)  # model requests per turn
+_SETTINGS = _build_settings(_SCRIPT_DIR)
+BASE_URL = _SETTINGS.base_url
+MODEL = _SETTINGS.model
+TURN_MAX_STEPS = _SETTINGS.turn_max_steps  # model requests per turn
 TG_MILESTONE_EVERY = 20  # SSOT (not a cfg key): one telegram progress message every N steps
 # safety breaks for unattended operation (self-loop without user intervention):
-# per-turn wall-clock timeout (100 steps x long tool calls could otherwise run for hours)
-# and a per-session turn cap (the agent can queue its own next prompt via bash/tmux or
-# Telegram - without a cap the self-loop never ends). 0 = off.
-TURN_TIMEOUT_S = _int("NECRO_TURN_TIMEOUT_S", "turn_timeout_s", 3600)  # s per turn
-SESSION_MAX_TURNS = _int("NECRO_SESSION_MAX_TURNS", "session_max_turns", 200)  # turns per session
-CTX_FALLBACK = _int("NECRO_CTX_FALLBACK", "ctx_fallback", 8192)  # fallback; real size from inference server
+# per-turn wall-clock timeout and a per-session turn cap. 0 = off.
+TURN_TIMEOUT_S = _SETTINGS.turn_timeout_s  # s per turn
+SESSION_MAX_TURNS = _SETTINGS.session_max_turns  # turns per session
+CTX_FALLBACK = _SETTINGS.ctx_fallback  # fallback; real size from inference server
 # per-model context cap: on a weak server the real limit is prefill time, not the
-# window (131k ctx at 100 tok/s = 20 min per step). cfg 'ctx_models' = {model: tokens}
-_cfg_ctx_models = CFG.get("ctx_models")
-CTX_MODELS = _cfg_ctx_models if isinstance(_cfg_ctx_models, dict) else {}
+# window. cfg 'ctx_models' = {model: tokens}; keys starting with '_' are comments.
+CTX_MODELS = _SETTINGS.ctx_models
 CTX_CATCH_ALL = "*"  # ctx_models key for every model without a specific entry
-def _cap_norm(name):
-    """Model names reach us as 'Qwen3-8-Q8_0.gguf', 'Qwen3.8-27B-Swift' or
-    'Qwen3_8': separators and case differ between config and server, the model
-    does not. Normalising both sides makes one entry hit all spellings."""
-    return re.sub(r"[-._\s]+", "-", str(name).strip().lower())
-_cap_keys = {}  # normalised key -> original key (built lazily, CTX_MODELS may change)
 def ctx_cap_key(model):
-    """The 'ctx_models' key that applies to 'model', or None. Order: exact match,
-    then the longest key that prefixes the model id ('qwen3-8' -> 'qwen3-8-...gguf'),
-    then the catch-all '*'. Keys starting with '_' are cfg comments, not entries."""
-    global _cap_keys
-    entries = {k: v for k, v in CTX_MODELS.items() if isinstance(k, str) and not k.startswith("_")}
-    if not entries:
-        return None
-    _cap_keys = {_cap_norm(k): k for k in entries}
-    m = _cap_norm(model)
-    if m in _cap_keys:
-        return _cap_keys[m]
-    prefix = max((k for k in _cap_keys if m.startswith(k)), key=len, default=None)
-    if prefix is not None:
-        return _cap_keys[prefix]
-    return CTX_CATCH_ALL if CTX_CATCH_ALL in entries else None
+    """The 'ctx_models' key that applies to 'model', or None (exact match, then
+    longest prefix, then catch-all '*'). Reads the module global CTX_MODELS so
+    tests can patch it."""
+    return _cap_key(model, CTX_MODELS)
 def ctx_cap(model, ctx):
-    """Context window to use for 'model': the cfg cap from 'ctx_models' when one
-    matches, else the server-reported 'ctx'. Matching is separator/case tolerant
-    (see ctx_cap_key); a cap never raises the window above the server value.
-    Invalid values (not an int, <= 0) are ignored - never cap to nothing."""
-    key = ctx_cap_key(model)
-    if key is None:
-        return ctx
-    try:
-        v = int(CTX_MODELS[key])
-    except (TypeError, ValueError):
-        return ctx
-    if v <= 0:
-        return ctx
-    return min(v, ctx) if ctx > 0 else v  # the server window stays the hard limit
-def num(n):
-    """Thousands separator as used in de_CH: 12'345 (plain ASCII, TG-safe)."""
-    return f"{int(n):,}".replace(",", "'")
-# Peer-API: bind address + port, configurable (Docker: host 0.0.0.0 + fixed port)
-PEER_HOST = os.environ.get("NECRO_PEER_HOST", CFG.get("peer_host", "127.0.0.1"))
-PEER_PORT = _int("NECRO_PEER_PORT", "peer_port", 0)  # 0 = ephemeral
-# max wall time of a peer turn (watchdog + HTTP waits) - a busy peer with long
-# tool calls must not be aborted at the hard-coded 600 s
-PEER_TURN_TIMEOUT_S = _int("NECRO_PEER_TURN_TIMEOUT_S", "peer_turn_timeout_s", 600)
-# multi-hop: max peer hops in one chain (hops=1 = direct call from a local
-# turn; hops=2 = a peer calling another peer). Default 1 (no chain, safety first);
-# set 2+ for parent-child chains (claims apply).
-PEER_MAX_HOPS = _int("NECRO_PEER_MAX_HOPS", "peer_max_hops", 1)
-# per-step socket timeout - a hung stream (server alive, no data) must not block
-# the whole turn: cfg 'step_timeout_s' / env owns the value
-STEP_TIMEOUT_S = _int("NECRO_STEP_TIMEOUT_S", "step_timeout_s", 300)
-# remote default - remote (cfg swarm + peer-API) OFF; startup parameter, env wins over cfg.
-def _flag(env, cfg_key, default):
-    v = os.environ.get(env)
-    if v is None:
-        v = CFG.get(cfg_key)
-    if v is None:
-        return default
-    return str(v).strip().lower() not in ("0", "off", "false", "")
-REMOTE = _flag("NECRO_REMOTE", "remote", False)
-# PEER_API: own switch for the Peer-API/peer tool (like SWARM has NECRO_SWARM) -
-# REMOTE stays the master switch (cfg swarm + peer), PEER_API is the narrow one.
-# The cfg swarm list is NOT activated by PEER_API (only by REMOTE / NECRO_SWARM).
-PEER_API = _flag("NECRO_PEER_API", "peer_api", False)
-# swarm delegation (delegate) inside peer turns - default OFF: a peer that only
-# owes you an opinion must not start a third server while your terminal blocks.
-# consult stays available in peer turns regardless (bounded, no tools, cheap) -
-# a second opinion is what a peer turn usually needs.
-PEER_TURN_SUBAGENTS = _flag("NECRO_PEER_TURN_SUBAGENTS", "peer_turn_subagents", False)
-# delegate/consult inside sub-agents - default OFF (the old SUB_TOOLS lock: no
-# unbounded recursion / cost explosion). Depth cap: max nesting levels (explicit
-# limit instead of trusting the 10-step loop budget). consult rides on the same
-# switch - a stuck sub-agent needs an opinion, not another work loop.
-SUBAGENT_DELEGATE = _flag("NECRO_SUBAGENT_DELEGATE", "subagent_delegate", False)
-SUBAGENT_MAX_DEPTH = _int("NECRO_SUBAGENT_MAX_DEPTH", "subagent_max_depth", 1)
-# "think less" per request - when reasoning is OFF, cap the output tokens
-# (best effort: servers differ in how they count reasoning tokens). 0 = off.
-MAX_OUTPUT_TOKENS = _int("NECRO_MAX_OUTPUT_TOKENS", "max_output_tokens", 0)
-REMOTE_CFG = REMOTE  # swarm resolution uses the original value (PEER_API adds no swarm)
-REMOTE = REMOTE or PEER_API
+    """Context window for 'model': cfg cap when one matches, else server value.
+    Reads the module global CTX_MODELS so tests can patch it."""
+    return _cap(model, CTX_MODELS, ctx)
+# Peer-API: bind address + port (Docker: host 0.0.0.0 + fixed port); 0 = ephemeral
+PEER_HOST = _SETTINGS.peer_host
+PEER_PORT = _SETTINGS.peer_port
+# max wall time of a peer turn (watchdog + HTTP waits)
+PEER_TURN_TIMEOUT_S = _SETTINGS.peer_turn_timeout_s
+# multi-hop: max peer hops in one chain (hops=1 = direct call; 2+ = parent-child chains)
+PEER_MAX_HOPS = _SETTINGS.peer_max_hops
+# per-step socket timeout - a hung stream must not block the whole turn
+STEP_TIMEOUT_S = _SETTINGS.step_timeout_s
+# remote default - remote (cfg swarm + peer-API) OFF; startup parameter, env wins over cfg
+REMOTE = _SETTINGS.remote
+# PEER_API: own switch for the Peer-API/peer tool. REMOTE stays the master switch.
+PEER_API = _SETTINGS.peer_api
+# swarm delegation inside peer turns - default OFF (bounded consult stays available).
+PEER_TURN_SUBAGENTS = _SETTINGS.peer_turn_subagents
+# delegate/consult inside sub-agents - default OFF (no unbounded recursion / cost explosion)
+SUBAGENT_DELEGATE = _SETTINGS.subagent_delegate
+SUBAGENT_MAX_DEPTH = _SETTINGS.subagent_max_depth
+# "think less" per request - when reasoning is OFF, cap the output tokens. 0 = off.
+MAX_OUTPUT_TOKENS = _SETTINGS.max_output_tokens
+REMOTE_CFG = _SETTINGS.remote_cfg  # swarm resolution uses the original value (PEER_API adds no swarm)
 # Telegram command vocabulary (one module: list, /help text, typo check)
 from modules.ui.telegram_dispatch import (tg_command, TG_COMMAND_SPECS,  # noqa: E402
                                           TG_KNOWN, TG_COMMANDS, TG_INSTANT_CMDS)
