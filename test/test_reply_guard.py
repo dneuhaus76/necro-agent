@@ -81,6 +81,7 @@ def reply_server():
     state["base"] = f"http://127.0.0.1:{srv.server_port}/v1"
     yield state
     srv.shutdown()
+    srv.server_close()
 
 
 class _App:

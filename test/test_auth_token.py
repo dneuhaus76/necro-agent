@@ -71,6 +71,7 @@ def test_open_conn_sends_bearer_header():
         assert seen["auth"] is None
     finally:
         srv.shutdown()
+        srv.server_close()
 
 
 def test_open_conn_has_no_default_timeout():

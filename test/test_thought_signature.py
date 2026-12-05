@@ -135,6 +135,7 @@ def test_stream_keeps_signature_and_replays_it(env):
             "role": "tool", "tool_call_id": "call_1", "content": "hit"}
     finally:
         srv.shutdown()
+        srv.server_close()
 
 
 def test_complete_tools_keeps_signature(env):
@@ -165,3 +166,4 @@ def test_complete_tools_keeps_signature(env):
         assert calls[0]["extra"]["extra_content"]["google"]["thought_signature"] == SIG
     finally:
         srv.shutdown()
+        srv.server_close()

@@ -139,7 +139,7 @@ def run_grep(pattern, path=".", stop=None):
     state = wait_slices(p, stop, GREP_TIMEOUT)
     if state != "done":
         kill_group(p)
-        p.stdout.close()  # unblock the pump
+    p.stdout.close()  # unblock the pump (all paths: done, aborted, timeout)
     pt.join(1)  # bounded: a stuck reader must not hang the tool past the abort
     p.wait()
     o = cap_text("".join(out).strip())

@@ -324,6 +324,7 @@ def test_agent_stream_and_complete():
 
     finally:
         srv.shutdown()
+        srv.server_close()
         # clean up temp db
         try:
             os.unlink(tmp_db)

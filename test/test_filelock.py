@@ -18,7 +18,8 @@ def _worker(path, n, barrier, result_q):
     for _ in range(n):
         with file_lock(path):
             try:
-                cur = int(open(path).read() or 0)
+                with open(path) as _f:
+                    cur = int(_f.read() or 0)
             except FileNotFoundError:
                 cur = 0
             with open(path + ".tmp", "w") as f:
@@ -29,7 +30,8 @@ def _worker(path, n, barrier, result_q):
 
 def test_two_processes_no_lost_update(tmp_path):
     p = str(tmp_path / "counter")
-    open(p, "w").write("0")
+    with open(p, "w") as _f:
+        _f.write("0")
     N = 25
     ctx = multiprocessing.get_context("fork")
     barrier = ctx.Barrier(2)
@@ -43,7 +45,9 @@ def test_two_processes_no_lost_update(tmp_path):
     assert q.get() == "done" and q.get() == "done"
     # without the lock, lost updates are likely (25x25 read-modify-writes);
     # with the lock the counter is exact
-    assert int(open(p).read()) == 2 * N
+    with open(p) as _f:
+        val = _f.read()
+    assert int(val) == 2 * N
 
 
 def test_intra_process_threads_serialized(tmp_path):
@@ -51,14 +55,16 @@ def test_intra_process_threads_serialized(tmp_path):
     flock is per-FD, so threads block on each other. This is the basis for
     removing the redundant threading.Lock (io.tools._write_lock)."""
     p = str(tmp_path / "counter")
-    open(p, "w").write("0")
+    with open(p, "w") as _f:
+        _f.write("0")
     N = 5
     barrier = threading.Barrier(4)
     def worker():
         barrier.wait()
         for _ in range(N):
             with file_lock(p):
-                cur = int(open(p).read() or 0)
+                with open(p) as _f:
+                    cur = int(_f.read() or 0)
                 with open(p + ".tmp", "w") as f:
                     f.write(str(cur + 1))
                 os.replace(p + ".tmp", p)
@@ -68,12 +74,15 @@ def test_intra_process_threads_serialized(tmp_path):
     for t in ts:
         t.join(30)
         assert not t.is_alive()
-    assert int(open(p).read()) == 4 * N
+    with open(p) as _f:
+        val = _f.read()
+    assert int(val) == 4 * N
 
 
 def test_timeout(tmp_path):
     p = str(tmp_path / "f.txt")
-    open(p, "w").write("x")
+    with open(p, "w") as _f:
+        _f.write("x")
     with file_lock(p):
         try:
             file_lock(p, timeout=0.3).__enter__()
@@ -84,7 +93,8 @@ def test_timeout(tmp_path):
 
 def test_lock_released_after_crash(tmp_path):
     p = str(tmp_path / "f.txt")
-    open(p, "w").write("x")
+    with open(p, "w") as _f:
+        _f.write("x")
     marker = tmp_path / "locked"
     ctx = multiprocessing.get_context("fork")
 
@@ -114,7 +124,8 @@ def test_non_eagain_error_raises_immediately(tmp_path, monkeypatch):
     import fcntl as _fcntl
 
     p = str(tmp_path / "f.txt")
-    open(p, "w").write("x")
+    with open(p, "w") as _f:
+        _f.write("x")
 
     def fake_flock(fd, op):
         raise OSError(errno.EMFILE, "too many open files")

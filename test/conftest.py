@@ -23,6 +23,27 @@ def close_peer_apis():
 
 
 @pytest.fixture(autouse=True)
+def close_session_dbs(monkeypatch):
+    """Close every SessionDB a test built (via necro.App() or directly) and did
+    not close itself. Without this, 13 tests leak sqlite connections that GC
+    finalizes during the NEXT test - pytest attributes the ResourceWarning to
+    the wrong test (flaky strict-mode failures)."""
+    from modules.core.sessiondb import SessionDB
+    created = []
+    orig_init = SessionDB.__init__
+
+    def tracking_init(self, path):
+        orig_init(self, path)
+        created.append(self)
+
+    monkeypatch.setattr(SessionDB, "__init__", tracking_init)
+    yield
+    for db in created:
+        if not db.closed:
+            db.close()
+
+
+@pytest.fixture(autouse=True)
 def no_telegram_poll(monkeypatch):
     """TelegramBot starts a long-poll thread in __init__. A test must not reach
     the real Bot API - it would fight with the live NECRO bot for the updates

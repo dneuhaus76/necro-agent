@@ -49,6 +49,7 @@ def test_transient_failure_retried():
         assert up[(url, "m")] is True
     finally:
         srv.shutdown()
+        srv.server_close()
 
 
 def test_permanent_failure_offline():
@@ -60,6 +61,7 @@ def test_permanent_failure_offline():
         assert up[(url, "m")] is False
     finally:
         srv.shutdown()
+        srv.server_close()
 
 
 def test_check_pass_fits_in_interval():
