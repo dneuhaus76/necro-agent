@@ -5,6 +5,7 @@
 !README.md
 !LICENSE
 !emblem
+!plan/
 !_docs/
 _docs/*.lock
 !_assets/
