@@ -196,3 +196,41 @@ def test_removed_cut_keys_no_longer_act():
 def test_toggle_mouse_removed():
     import necro
     assert not hasattr(necro.App, "toggle_mouse")  # F12 mouse mode gone
+
+
+def test_rate_limit_drops_too_fast_message():
+    """Flood guard: second message from same chat within the gap is dropped."""
+    b = _bot(["111"])
+    b._route({"update_id": 10, "message": {
+        "text": "one", "chat": {"id": 111}, "from": {"username": "me"}}})
+    assert b.q == [("one", 111, "me")]
+    b._route({"update_id": 11, "message": {
+        "text": "two", "chat": {"id": 111}, "from": {"username": "me"}}})
+    assert b.q == [("one", 111, "me")]  # dropped, not queued
+
+
+def test_rate_limit_per_chat_independent():
+    """Flood guard: a fast second chat is NOT blocked by the first chat."""
+    from modules.io.tg import TG_RATE_MIN_GAP_S
+    assert TG_RATE_MIN_GAP_S > 0
+    b = _bot(["111", "222"])
+    b._route({"update_id": 20, "message": {
+        "text": "a", "chat": {"id": 111}, "from": {}}})
+    b._route({"update_id": 21, "message": {
+        "text": "b", "chat": {"id": 222}, "from": {}}})
+    assert len(b.q) == 2  # different chats, both accepted
+
+
+def test_rate_limit_allows_after_gap():
+    """Flood guard: message after the gap passes again."""
+    import time as _t
+    from modules.io.tg import TG_RATE_MIN_GAP_S
+    b = _bot(["111"])
+    b._route({"update_id": 30, "message": {
+        "text": "x", "chat": {"id": 111}, "from": {}}})
+    assert len(b.q) == 1
+    # simulate the gap having passed
+    b._last_msg_at[111] = _t.monotonic() - TG_RATE_MIN_GAP_S - 0.1
+    b._route({"update_id": 31, "message": {
+        "text": "y", "chat": {"id": 111}, "from": {}}})
+    assert len(b.q) == 2
