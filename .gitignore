@@ -11,6 +11,8 @@ _docs/*.lock
 _assets/*.lock
 !modules/
 !test/
+!scripts/
+scripts/*.lock
 !.gitignore
 **/__pycache__/
 *.pyc

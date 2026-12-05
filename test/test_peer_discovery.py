@@ -52,8 +52,9 @@ def test_grace_period_expiry_hard_unlink(peer_dir):
         # first call: records failure time
         api_mod.peer_instances()
         assert f.exists()
-        # simulate time passing beyond the grace period
+        # simulate time passing beyond the grace period (cache must not mask it)
         api_mod._PEER_FAILURE_SINCE[str(f)] = time.time() - api_mod.PEER_GRACE_PERIOD - 1
+        api_mod._LIST_CACHE["ts"] = 0.0
         result = api_mod.peer_instances()
         assert result == []
         assert not f.exists()  # hard-unlinked after grace period
@@ -70,6 +71,7 @@ def test_recovery_resets_timer(peer_dir):
         assert str(f) in api_mod._PEER_FAILURE_SINCE
 
     with patch.object(api_mod, "_http_alive", return_value=True):
+        api_mod._LIST_CACHE["ts"] = 0.0  # force a rescan (file content unchanged)
         result = api_mod.peer_instances()
         assert len(result) == 1  # peer is back
         assert str(f) not in api_mod._PEER_FAILURE_SINCE  # timer reset

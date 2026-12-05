@@ -64,9 +64,36 @@ def _http_alive(ip, port, token, timeout=2):
     return False
 _PEER_FAILURE_SINCE = {}  # {path_str: timestamp} - first-seen failure for grace period
 PEER_GRACE_PERIOD = 30  # seconds of consecutive failures before hard-unlinking a cross-container peer
+_LIST_CACHE = {"sig": None, "ts": 0.0, "out": []}
+LIST_TTL = 1.5  # seconds - peer_instances() runs 2-3x per step (~29 ms each with
+                # 4 peers); cache the discovery result while the file set is unchanged
+def _list_sig():
+    """Signature of the discovery dir: per file (name, size, content-hash). Any
+    write, replace or unlink changes it and invalidates the cache - no stale
+    peer lists, even when a rewrite keeps the same file size."""
+    import hashlib
+    parts = []
+    for f in sorted(PEER_DIR.glob("necro-*.json")):
+        try:
+            data = f.read_bytes()
+            parts.append((f.name, len(data), hashlib.sha1(data).hexdigest()))
+        except OSError:
+            pass
+    return tuple(parts)
 def peer_instances():
     """Running sibling NECRO instances from /tmp/necro-*.json (stale files of dead
-    pids are skipped). Each entry: {id, port, token, pid, cwd}."""
+    pids are skipped). Each entry: {id, port, token, pid, cwd}. Results are cached
+    for LIST_TTL s while the file set does not change (see _LIST_CACHE)."""
+    now = time.time()
+    sig = _list_sig()
+    c = _LIST_CACHE
+    if c["sig"] == sig and now - c["ts"] < LIST_TTL:
+        return list(c["out"])  # copy: callers may sort/filter, entries stay shared (read-only)
+    out = _peer_instances_scan()
+    c["sig"], c["ts"], c["out"] = sig, now, out
+    return list(out)
+def _peer_instances_scan():
+    """Uncached discovery scan - the real work behind peer_instances()."""
     out = []
     my_ip = local_ip()
     for f in sorted(PEER_DIR.glob("necro-*.json")):

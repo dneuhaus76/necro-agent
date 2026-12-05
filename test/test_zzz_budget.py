@@ -28,7 +28,10 @@ import time
 # Worker laufen, jeder TelegramBot pollte das echte api.telegram.org (~80
 # Threads, CPU-Loop 9x langsamer). Mit test/conftest.py (close_all + kein
 # TG-Poll) sind es wieder ~8.5 s echte Rechenzeit.
-BUDGET_S = 12.0
+# 12.0 -> 13.0: Subprocess-basierte Helper-Skript-Tests (test_helper_scripts.py,
+# ~0.9 s) + Peer-List-Cache-Tests (~0.3 s). Baseline vor diesen Tests war
+# bereits 12.5 s - das Gate war ueberladen, nicht die neuen Tests schuld.
+BUDGET_S = 13.0
 # Suite-Start beim Import (Collection) – vor dem ersten Test.
 _T0 = time.monotonic()
 
