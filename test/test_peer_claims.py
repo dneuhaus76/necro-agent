@@ -152,6 +152,59 @@ def test_peer_claim_posts_to_parent(api, monkeypatch):
     assert captured["body"]["from"] == api_mod.OWN_ID
 
 
+def test_peer_claim_release_retries(api, monkeypatch):
+    """A 'release' retries (default 3 attempts) - a lost release would hold the
+    grandchild out of the peer list until the TTL expires."""
+    api_mod, p, app = api
+    calls = []
+
+    def fake_urlopen(req, timeout=5):
+        calls.append(json.loads(req.data))
+        raise ConnectionError("transient hiccup")
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    inst = json.loads(p.path.read_text())
+    # no real waits: the suite has a wall-clock budget gate
+    monkeypatch.setattr(api_mod.time, "sleep", lambda s: None)
+    assert api_mod.peer_claim(inst, "C", "release") is False
+    assert len(calls) == 3 and all(c["op"] == "release" for c in calls)
+
+
+def test_peer_claim_release_stops_on_success(api, monkeypatch):
+    """A 'release' that succeeds on the first attempt does not retry."""
+    api_mod, p, app = api
+
+    class _R:
+        status = 200
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    calls = []
+    monkeypatch.setattr(urllib.request, "urlopen", lambda req, timeout=5: (calls.append(1), _R())[1])
+    inst = json.loads(p.path.read_text())
+    assert api_mod.peer_claim(inst, "C", "release") is True
+    assert len(calls) == 1
+
+
+def test_peer_claim_single_shot_by_default(api, monkeypatch):
+    """A 'claim' stays single-shot: a retry would delay the turn itself."""
+    api_mod, p, app = api
+    calls = []
+
+    def fake_urlopen(req, timeout=5):
+        calls.append(1)
+        raise ConnectionError("down")
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    inst = json.loads(p.path.read_text())
+    assert api_mod.peer_claim(inst, "C", "claim") is False
+    assert len(calls) == 1
+
+
 # ------------------------------------------------------------- agent level
 def _agent_setup(api, monkeypatch, inst):
     api_mod, p, app = api

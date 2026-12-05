@@ -71,7 +71,9 @@ error instead of burning a request on a dead host.
   main agent takes over the task itself (`delegate_fallback`) — same loop,
   local model, **same nesting depth** (so the depth cap is enforced on the
   fallback path too). A user abort (`stop` set) is NOT a swarm failure: no
-  fallback, the turn ends.
+  fallback, the turn ends. Note the latency cost: on weak hardware the local
+  model is slow, so a fallback stretches the whole turn — the trace counts
+  fallbacks as a reliability signal, but watch the wall time too.
 - Fallbacks are counted per turn and land in the trace
   (`delegates.fallbacks`) — a quality signal for swarm reliability.
 

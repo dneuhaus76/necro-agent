@@ -171,20 +171,33 @@ def peer_excluded_ids():
         for c in stale:
             del _PEER_CLAIMS[c]
         return set(_PEER_CLAIMS)
-def peer_claim(inst, child_id, op="claim", timeout=2):
+def peer_claim(inst, child_id, op="claim", timeout=2, attempts=None):
     """Notify inst (my parent) that child_id is my child ('claim') or free again
     ('release'). Best-effort: a failed notification only weakens the topology
-    hint, it never breaks the chain."""
+    hint, it never breaks the chain.
+
+    'release' retries twice by default: a lost release holds the grandchild out
+    of the peer list until PEER_CLAIM_TTL expires (>= 900 s) - far too long for
+    a transient network hiccup. 'claim' stays single-shot: a failed claim only
+    loses a topology hint, and a retry would delay the turn itself."""
     import urllib.request
+    if attempts is None:
+        attempts = 3 if op == "release" else 1
     host = inst.get("ip") or "127.0.0.1"
-    try:
-        req = urllib.request.Request(f"http://{host}:{inst['port']}/api/claim",
-                                     json.dumps({"child": child_id, "op": op, "from": OWN_ID}).encode(),
-                                     {"Content-Type": "application/json", "X-Necro-Token": inst.get("token", "")})
-        with urllib.request.urlopen(req, timeout=timeout) as r:
-            return r.status == 200
-    except Exception:
-        return False
+    for attempt in range(attempts):
+        try:
+            req = urllib.request.Request(f"http://{host}:{inst['port']}/api/claim",
+                                         json.dumps({"child": child_id, "op": op, "from": OWN_ID}).encode(),
+                                         {"Content-Type": "application/json", "X-Necro-Token": inst.get("token", "")})
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                if r.status == 200:
+                    return True
+        except Exception:
+            pass
+        # short pause between attempts; the caller is already past its turn result
+        if attempt + 1 < attempts:
+            time.sleep(0.5)
+    return False
 def _enter_cwd(cwd):
     """chdir into the caller's dir. Returns the dir to restore, or None when the
     dir is absent (a vanished mount must not kill the turn) or already current."""

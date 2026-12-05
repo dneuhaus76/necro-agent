@@ -225,6 +225,9 @@ def test_tool_peer_filters_frm_and_routes_idle(api, monkeypatch):
     monkeypatch.setattr(api_mod, "peer_instances", lambda: inst)
     monkeypatch.setattr(api_mod, "OWN_ID", "me")
     monkeypatch.setattr(api_mod, "peer_busy", lambda x: {"B": True, "C": False}.get(x["id"], True))
+    # this test sets app._peer_from (a peer turn), so _tool_peer notifies the
+    # parent via HTTP - stub it out to keep the suite within its time budget
+    monkeypatch.setattr(api_mod, "peer_claim", lambda *a, **k: True)
     calls = []
 
     def fake_prompt(inst, task, timeout=None, hops=1, budget_left=None):

@@ -89,6 +89,12 @@ target".
 - **Peer API** authenticates with a per-instance token (`X-Necro-Token`), but
   the bind host is configurable (`PEER_HOST=0.0.0.0` for cross-container) —
   on an open network the token is the only barrier.
+- **Discovery files carry the token.** Each instance writes its token into
+  `/tmp/necro/necro-{id}.json` (mode 0600). Any local user or neighbouring
+  container that can read this directory learns the token and can call
+  `/api/prompt`. The trust zone is therefore the discovery directory itself:
+  keep `NECRO_PEER_DIR` inside a path only your own containers see (e.g. a
+  shared volume with restrictive mount options), not world-readable `/tmp`.
 - **Config file** (`necro.cfg`) holds the Telegram allow-list and model URLs;
   it is not itself protected.
 - **Shell execution** (`run_bash`) uses `shell=True` with the model as the

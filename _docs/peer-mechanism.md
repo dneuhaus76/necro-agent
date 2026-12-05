@@ -137,8 +137,11 @@ Peering is parent-child, not flat: a source must not address a
    directly addressable again. (Only the DEDUP RUNNER releases, never a
    waiter.)
 
-Claims are **best-effort** (2 s timeout, no retry): a lost notification only
-weakens the topology hint, it never breaks the chain. Backstops:
+Claims are **best-effort**: `claim` is single-shot (a failed claim only loses
+a topology hint; a retry would delay the turn itself), `release` retries twice
+(default 3 attempts, 0.5 s pause between them) - a lost release would hold the
+grandchild out of the peer list until the TTL expires. Neither breaks the
+chain. Backstops:
 
 - **TTL** (`PEER_CLAIM_TTL`, derived as `max(900, peer_turn_timeout_s + 600)`): a
   crashed claimer cannot hold a claim forever; stale entries are cleaned in
