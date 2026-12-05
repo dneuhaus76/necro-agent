@@ -73,7 +73,9 @@ class TelegramBot:
             if path:
                 m = f"[telegram file] {path}" + (f" - {m.strip()}" if m else "")
         if m:
-            self.q.append((m.strip(), chat_id, sender))
+            from modules.ui.tg_text import normalize_tg_text  # CRLF/CR -> LF, keep as ONE prompt
+            if (norm := normalize_tg_text(m)):
+                self.q.append((norm, chat_id, sender))  # empty after cleanup: nothing to queue
     def stranger(self):
         """Pop one (chat_id, sender) from the stranger queue, or None."""
         return self.stranger_q.pop(0) if self.stranger_q else None
