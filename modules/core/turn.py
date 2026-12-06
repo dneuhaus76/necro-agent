@@ -8,6 +8,17 @@ import hashlib, json, os, threading, time
 from modules.core import inference
 
 class TurnMixin:
+    def _tg_mirror_chats(self, chat_id):
+        """Chat ids that receive the final reply: the turn's own chat (if any)
+        plus every whitelisted chat when telegram is active - a console turn is
+        mirrored to telegram, a telegram turn still answers its own chat once."""
+        chats = [str(chat_id)] if chat_id is not None else []
+        if self.tg is not None:  # telegram active: mirror to all whitelisted chats
+            for cid in getattr(self, "tg_chats", []):
+                if str(cid) not in chats:
+                    chats.append(str(cid))
+        return chats
+
     def turn(self, chat_id=None, done=None):
         # structured turn trace (traces table in necro.db) - one row per turn
         # + measurable tool-call metrics (quality: fails, tokens: chars, speed: ms)
@@ -21,11 +32,14 @@ class TurnMixin:
         from modules.core.context import tool_stats, tool_detail, delegate_stats
         dedup = []  # last executed calls (name, args-digest, result-digest) - stagnation check
         stop_ticker = threading.Event()
+        mirror = self._tg_mirror_chats(chat_id)  # telegram active: busy/typing also go to all chats
         def ticker():
             while not stop_ticker.wait(4):  # typing indicator expires after ~5s
-                self.tg.typing(chat_id)
-        if chat_id is not None:
-            self.tg.typing(chat_id)  # show "typing…" while we work
+                for cid in mirror:
+                    self.tg.typing(cid)
+        if mirror:
+            for cid in mirror:
+                self.tg.typing(cid)  # show "typing…" while we work
             threading.Thread(target=ticker, daemon=True).start()
         tg_milestone = 0  # progress milestone every TG_MILESTONE_EVERY steps (telegram turns only)
         self._last_turn_error = None  # abort reason for the peer reply (do_POST reads it)
@@ -34,8 +48,8 @@ class TurnMixin:
             if self.cfg.SESSION_MAX_TURNS and self.turns > self.cfg.SESSION_MAX_TURNS:  # per-session turn cap
                 msg = f"max turns per session ({self.cfg.SESSION_MAX_TURNS}) reached - /new or NECRO_SESSION_MAX_TURNS"
                 self.add("info", msg)
-                if chat_id is not None:
-                    self.tg.send(chat_id, msg)
+                for cid in mirror:
+                    self.tg.send(cid, msg)
                 return
             for i in range(self.cfg.TURN_MAX_STEPS):
                 if self.step != i + 1:
@@ -86,10 +100,10 @@ class TurnMixin:
                 self._last_reply = m  # identity for the peer reply lookup (modules/io/api.py)
                 if not calls:
                     self.db_sync()
-                    if chat_id is not None:  # final reply of a telegram turn goes back to the chat
-                        self.tg.send(chat_id, "✅ done")
-                        self.tg.send(chat_id, text or "(no output)")
-                    elif not text.strip():
+                    for cid in self._tg_mirror_chats(chat_id):  # final reply -> own chat + mirror (if tg active)
+                        self.tg.send(cid, "✅ done")
+                        self.tg.send(cid, text or "(no output)")
+                    if not mirror and not text.strip():
                         # a turn that produced only reasoning (no content, no
                         # tool calls) ends silently in the TUI - the user sees the
                         # thinking block, then an idle prompt, and assumes it stalled.
@@ -121,9 +135,10 @@ class TurnMixin:
                     p_wall += int((time.monotonic() - tt) * 1000)
                     p_sum += sum(ms for _, _, ms in tool_items[-len(calls):])
                 self.db_sync()
-                if chat_id is not None and i % self.cfg.TG_MILESTONE_EVERY == self.cfg.TG_MILESTONE_EVERY - 1:  # progress milestone
-                    tg_milestone += 1
-                    self.tg.send(chat_id, f"⏳ milestone {tg_milestone}: step {i + 1}/{self.cfg.TURN_MAX_STEPS}")
+                for cid in self._tg_mirror_chats(chat_id):  # milestone -> own chat + mirror (if tg active)
+                    if i % self.cfg.TG_MILESTONE_EVERY == self.cfg.TG_MILESTONE_EVERY - 1:  # progress milestone
+                        tg_milestone += 1
+                        self.tg.send(cid, f"⏳ milestone {tg_milestone}: step {i + 1}/{self.cfg.TURN_MAX_STEPS}")
             self.add("info", f"max steps ({self.cfg.TURN_MAX_STEPS}) reached")
         except Exception as e:
             if self.stop.is_set():

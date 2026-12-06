@@ -189,3 +189,48 @@ def test_queued_prompt_runs_at_step_boundary(monkeypatch):
     assert any(m.get("content") == "queued prompt" for m in app.messages)  # the new turn ran it
     assert sum(1 for m in app.messages if m.get("content") == "final") >= 1  # the new turn ended
     assert app.busy is False and app.step == 0  # the new turn's own finally cleaned up
+
+
+def test_console_turn_mirrors_to_telegram(monkeypatch):
+    """a TUI turn (chat_id=None) with telegram active mirrors the final reply
+    to every whitelisted chat - the user gets the answer in both places."""
+    import necro
+    monkeypatch.setattr(necro, "REMOTE", False)
+    app = _app(1)
+    app.tg_chats = [11, 22]  # telegram active: two whitelisted chats
+    app._start_turn("d", "c")  # console turn, no chat_id
+    deadline = time.time() + 10
+    while app.busy and time.time() < deadline:
+        time.sleep(0.05)
+    sent = [t for cid, t in app.sent]
+    assert "✅ done" in sent and "final reply" in sent
+    cids = {str(cid) for cid, _ in app.sent}
+    assert cids == {"11", "22"}  # mirrored to both chats, no duplicate for own chat
+
+
+def test_tg_turn_no_duplicate_when_chat_is_whitelisted(monkeypatch):
+    """a telegram turn whose chat is whitelisted gets the reply exactly once."""
+    import necro
+    monkeypatch.setattr(necro, "REMOTE", False)
+    app = _app(1)
+    app.tg_chats = [7]  # own chat is also in the whitelist
+    app._start_turn("d", "c", 7)
+    deadline = time.time() + 10
+    while app.busy and time.time() < deadline:
+        time.sleep(0.05)
+    finals = [t for cid, t in app.sent if t == "final reply"]
+    assert len(finals) == 1  # no double send
+
+
+def test_console_turn_stays_silent_when_tg_off(monkeypatch):
+    """telegram off (app.tg has no chats / tg inactive): console turn sends nothing.
+    (app.tg is a stub here, but tg_chats empty = mirror list empty.)"""
+    import necro
+    monkeypatch.setattr(necro, "REMOTE", False)
+    app = _app(1)
+    app.tg_chats = []  # telegram not active for mirroring
+    app._start_turn("d", "c")
+    deadline = time.time() + 10
+    while app.busy and time.time() < deadline:
+        time.sleep(0.05)
+    assert app.sent == []

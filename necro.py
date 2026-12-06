@@ -596,8 +596,8 @@ class App(KeyHandler, TurnMixin, ViewMixin):
         self.db_sync()
         self.scroll, self.busy = 0, True
         self.stop.clear()
-        if chat_id is not None:  # telegram: the bot is busy now (cleared with 'done' at turn end)
-            self.tg.send(chat_id, "🕸 busy")
+        for cid in self._tg_mirror_chats(chat_id):  # busy notice -> own chat + mirror (if tg active)
+            self.tg.send(cid, "🕸 busy")
         threading.Thread(target=self.turn, args=() if chat_id is None else (chat_id,), daemon=True).start()
     @staticmethod
     def _is_turn_text(t):
