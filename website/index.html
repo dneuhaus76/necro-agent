@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>NECRO — Coding agents that find their siblings</title>
+<meta name="description" content="A zero-dependency terminal agent harness. Run two agents, they find each other and work as a team. Python 3 stdlib only.">
+<style>
+  :root {
+    --bg: #0d1117;
+    --fg: #e6edf3;
+    --muted: #8b949e;
+    --accent: #58a6ff;
+    --border: #30363d;
+    --card: #161b22;
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    background: var(--bg);
+    color: var(--fg);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    line-height: 1.6;
+  }
+  .wrap { max-width: 900px; margin: 0 auto; padding: 0 24px; }
+
+  /* Hero */
+  .hero { text-align: center; padding: 72px 0 48px; }
+  .hero h1 { font-size: 3rem; letter-spacing: 0.05em; }
+  .hero h1 span { color: var(--accent); }
+  .hero .tagline {
+    font-size: 1.25rem; color: var(--muted);
+    margin: 16px auto 32px; max-width: 640px;
+  }
+  .hero .tagline strong { color: var(--fg); }
+  .badges { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; margin-bottom: 28px; }
+  .badges img { height: 22px; }
+  .cta { display: inline-block; padding: 12px 28px; border-radius: 8px;
+         background: var(--accent); color: #0d1117; font-weight: 600;
+         text-decoration: none; font-size: 1.05rem; }
+  .cta:hover { filter: brightness(1.1); }
+  .cta.ghost { background: transparent; color: var(--accent);
+               border: 1px solid var(--accent); margin-left: 12px; }
+
+  /* GIF */
+  .demo { text-align: center; padding: 8px 0 56px; }
+  .demo img {
+    max-width: 100%; border: 1px solid var(--border);
+    border-radius: 10px; box-shadow: 0 8px 40px rgba(0,0,0,0.5);
+  }
+  .demo .caption { color: var(--muted); font-size: 0.9rem; margin-top: 12px; }
+
+  /* Bullets */
+  .bullets { display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px; padding-bottom: 64px; }
+  .card {
+    background: var(--card); border: 1px solid var(--border);
+    border-radius: 10px; padding: 24px;
+  }
+  .card h2 { font-size: 1.05rem; margin-bottom: 8px; }
+  .card p { color: var(--muted); font-size: 0.95rem; }
+  .card .icon { font-size: 1.6rem; margin-bottom: 10px; display: block; }
+
+  /* Quickstart */
+  .quickstart { padding-bottom: 72px; }
+  .quickstart h2 { text-align: center; margin-bottom: 20px; }
+  pre {
+    background: var(--card); border: 1px solid var(--border);
+    border-radius: 10px; padding: 20px 24px; overflow-x: auto;
+    font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+    font-size: 0.9rem; line-height: 1.7;
+  }
+  pre .comment { color: var(--muted); }
+
+  footer {
+    border-top: 1px solid var(--border); text-align: center;
+    padding: 28px 0; color: var(--muted); font-size: 0.9rem;
+  }
+  footer a { color: var(--accent); text-decoration: none; }
+
+  @media (max-width: 700px) {
+    .hero h1 { font-size: 2.2rem; }
+    .bullets { grid-template-columns: 1fr; }
+    .cta.ghost { margin-left: 0; margin-top: 12px; }
+  }
+</style>
+</head>
+<body>
+
+<section class="hero">
+  <div class="wrap">
+    <h1>NECRO<span>MANCER</span></h1>
+    <p class="tagline">A coding agent harness for the terminal. Run two agents — <strong>they find each other and work as a team.</strong></p>
+    <div class="badges">
+      <a href="https://github.com/dneuhaus76/necromancer"><img src="https://img.shields.io/badge/License-GPL--3.0-blue.svg" alt="License: GPL-3.0"></a>
+      <a href="https://www.python.org/"><img src="https://img.shields.io/badge/Python-3.8%2B-green.svg" alt="Python 3.8+"></a>
+      <img src="https://img.shields.io/badge/deps-none-brightgreen.svg" alt="No dependencies">
+    </div>
+    <div>
+      <a class="cta" href="https://github.com/dneuhaus76/necromancer">View on GitHub</a>
+      <a class="cta ghost" href="#quickstart">Quickstart</a>
+    </div>
+  </div>
+</section>
+
+<section class="demo">
+  <div class="wrap">
+    <img src="../_assets/telegram-vpn-mobile-necro.gif" alt="Telegram command drives trusted NECRO, which delegates to a peer in an untrusted container">
+    <p class="caption">Telegram → trusted NECRO → peer in an untrusted container. One tool call, no API glue.</p>
+  </div>
+</section>
+
+<section class="bullets">
+  <div class="wrap">
+    <div class="bullets">
+      <div class="card">
+        <span class="icon">🔗</span>
+        <h2>Peer handoff</h2>
+        <p>A trusted agent hands the hard task to a sibling on a frontier model. Same harness, same tools, zero translation layer.</p>
+      </div>
+      <div class="card">
+        <span class="icon">📦</span>
+        <h2>Zero dependencies</h2>
+        <p>One script, Python 3 stdlib only. No pip install, no virtualenv, no 40-package dependency tree.</p>
+      </div>
+      <div class="card">
+        <span class="icon">📱</span>
+        <h2>Telegram control</h2>
+        <p>Drive your agent from your phone. Long polling, whitelist, commands — the terminal is optional.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="quickstart" id="quickstart">
+  <div class="wrap">
+    <h2>60-second quickstart</h2>
+<pre><span class="comment"># 1. Clone or copy the project</span>
+git clone https://github.com/dneuhaus76/necromancer.git
+
+<span class="comment"># 2. Make it executable</span>
+chmod +x necro.py
+
+<span class="comment"># 3. Run it — point at your model</span>
+./necro.py --base-url http://localhost:1234/v1 --model your-model</pre>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    NECRO — inspired by <a href="https://github.com/earendil-works/pi">pi-agent</a>. Docs: <a href="https://github.com/dneuhaus76/necromancer/blob/main/README.md">README</a>
+  </div>
+</footer>
+
+</body>
+</html>

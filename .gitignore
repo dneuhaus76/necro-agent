@@ -9,6 +9,8 @@
 !_docs/
 _docs/*.lock
 !_assets/
+!website/
+website/*.lock
 _assets/*.lock
 !modules/
 !test/
