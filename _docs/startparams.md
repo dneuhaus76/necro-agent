@@ -30,7 +30,7 @@ The names are mechanical, so you can guess one form from the other:
 |---|---|---|---|
 | `NECRO_BASE_URL` | `base_url` | `http://127.0.0.1:8080/v1` | OpenAI-compatible inference server URL |
 | `NECRO_MODEL` | `model` | `gemma-4-E2B-it` | Main model (ID as delivered by `/models`) |
-| `NECRO_TURN_MAX_STEPS` | `turn_max_steps` | `25` | Max model requests (steps) inside one turn |
+| `NECRO_TURN_MAX_STEPS` | `turn_max_steps` | `150` | Max model requests (steps) inside one turn |
 | `NECRO_TURN_TIMEOUT_S` | `turn_timeout_s` | `3600` | Wall-clock timeout per turn in s (safety break; 0 = off) |
 | `NECRO_SESSION_MAX_TURNS` | `session_max_turns` | `200` | Max turns per session (self-loop guard; 0 = off; `/new` resets) |
 | `NECRO_CTX_FALLBACK` | `ctx_fallback` | `8192` | Fallback for the context window size; the real value comes from the inference server |
@@ -69,7 +69,7 @@ The names are mechanical, so you can guess one form from the other:
 | `show_thinking` | bool | `true` | Startup default for the ^T toggle (thinking blocks) |
 | `show_tools` | bool | `true` | Startup default for the ^O toggle (tool output) |
 | `show_edits` | bool | `true` | Startup default for the ^X toggle (edit diffs) |
-| `turn_max_steps` | int | `25` | Max model requests (steps) inside one turn |
+| `turn_max_steps` | int | `150` | Max model requests (steps) inside one turn |
 | `session_max_turns` | int | `200` | Max turns per session (0 = off) |
 | `ctx_fallback` | int | `8192` | Fallback context window (real size from the inference server) |
 | `ctx_models` | dict | `{}` | Per-model context cap `{model: tokens}`; wins over the server window but never goes above it. Key = model name or a prefix of it; `-`, `.`, `_`, spaces and case are ignored (`Qwen3-8` hits `Qwen3.8-27B-Swift`). `"*"` = default for every model. Active entry shows as `(cap <key>)` in the status line and in `/status`. Keys starting with `_` are comments |

@@ -309,7 +309,7 @@ Deeper dives live in `_docs/`:
 | [`peer-mechanism.md`](_docs/peer-mechanism.md) | How sibling instances discover each other and delegate turns |
 | [`swarm.md`](_docs/swarm.md) | Swarm sub-agents: delegate/consult, name resolution, availability checks |
 | [`telegram.md`](_docs/telegram.md) | Telegram bridge: long polling, whitelist, commands |
-| [`tools.md`](_docs/tools.md) | Core tools: bash, grep, read/write, output caps |
+| [`tools.md`](_docs/tools.md) | Core tools: bash, grep, read/write, look, recall, output caps |
 | [`data-model.md`](_docs/data-model.md) | Session DB (SQLite) schema and pruning |
 | [`tui-rendering.md`](_docs/tui-rendering.md) | Terminal UI: rendering, colors, keys |
 | [`security.md`](_docs/security.md) | Guardrails for unattended operation |

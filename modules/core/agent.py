@@ -422,6 +422,45 @@ class Agent:
             remote.append({"role": "user", "content": ans[:CONSULT_TRIM]})
         return text
 
+    def _recall_for_compact(self, head_msgs):
+        """Recall pass for compact(): extract the salient keywords from the
+        messages that are about to be summarised, search them in the turns DB
+        (FTS5, bm25), and return a compact block of the most relevant past lines.
+        The block is appended to the summary prompt so the LLM has both the live
+        head AND the archived originals. Returns '' when nothing useful is found."""
+        # keyword extraction: take the longest words from user messages in the head
+        # (user messages carry the intent; assistant/tool content is already in text)
+        kw_pool = []
+        for msg in head_msgs:
+            if msg.get("role") != "user":
+                continue
+            c = msg.get("content") or ""
+            if isinstance(c, list):  # image messages: skip
+                continue
+            words = [w for w in c.split() if len(w) > 4]
+            kw_pool.extend(words[-10:])  # last 10 long words per user message
+        if not kw_pool:
+            return ""
+        # deduplicate, keep order, cap at 8 terms
+        seen, terms = set(), []
+        for w in kw_pool:
+            wl = w.lower().strip(".,;:!?()[]{}\"'")
+            if wl and wl not in seen and len(wl) > 4:
+                seen.add(wl)
+                terms.append(wl)
+            if len(terms) >= 8:
+                break
+        if not terms:
+            return ""
+        try:
+            hits = self.app.sessions.recall(" ".join(terms), limit=5)
+        except Exception:
+            return ""  # recall failed: never block compact()
+        if not hits:
+            return ""
+        block = "\n\n[Archived context from past sessions (relevant to the topics above):]\n" + "\n".join(hits)
+        return block
+
     def compact(self, force=False):
         """Keep the context under 80 % of the window (real usage, else estimate).
         cheap first pass - trim oversized tool results (no LLM call); if that
@@ -459,10 +498,15 @@ class Agent:
             return ""
         app.add("info", "compacting context …")
         text = json.dumps(m[1:cut], ensure_ascii=False)[-int(app.ctx * 2.5):]
+        # recall-augmented summary: pull the most relevant PAST-session lines
+        # (FTS5, bm25-ranked) for the topics of the messages being summarised.
+        # The LLM then has both the live head AND the archived originals - a
+        # smaller, more precise summary instead of losing the old details.
+        recall_block = self._recall_for_compact(m[1:cut])
         summary = self.complete([
             {"role": "system", "content": "Summarise this agent conversation compactly: goals, "
              "decisions, files touched, open tasks. Keep exact paths and commands."},
-            {"role": "user", "content": text}])
+            {"role": "user", "content": text + recall_block}])
         app.messages = [m[0], {"role": "user", "content": "[Compacted context]\n" + summary}] + m[cut:]
         return (f"compact: {len(m)} messages -> 1 summary + {len(m) - cut} recent"
                 + (f" (+{n} tool results trimmed)" if n else ""))
@@ -721,7 +765,7 @@ class Agent:
         for ag in self.swarm:
             if self._swarm_precheck(ag):
                 continue  # offline, skip
-            if (err := self._self_target_err(ag, "delegate")):
+            if self._self_target_err(ag, "delegate"):
                 continue
             log = (lambda t: self.app.append(blk, "\n" + t)) if blk is not None else (lambda t: None)
             log(f"[fallback {origin} -> delegate] '{ag['model']}'")
@@ -736,7 +780,7 @@ class Agent:
         for ag in self.swarm:
             if self._swarm_precheck(ag):
                 continue
-            if (err := self._self_target_err(ag, "consult")):
+            if self._self_target_err(ag, "consult"):
                 continue
             log = (lambda t: self.app.append(blk, "\n" + t)) if blk is not None else (lambda t: None)
             log(f"[fallback {origin} -> consult] '{ag['model']}'")

@@ -104,7 +104,7 @@ App state); dispatch and result handling live in `modules/core/agent.py`
 
 ## Atomic writes (crash safety)
 
-`_atomic_write()` (both write_file and edit_file):
+`atomic_write()` in `modules/io/tools.py` (both write_file and edit_file):
 
 1. Write the full new content to `<name>.<pid>-<tid>.tmp` in the same
    directory (unique per thread — a leftover tmp of a dead thread is not
@@ -120,6 +120,21 @@ Every tool result longer than `CONTENT_CAP + 100` is cut to the first half +
 `…[truncated]…` + the last half, so the model keeps both ends of a large
 output. The +100 tolerance covers tool-specific markers (read_file
 continuation).
+
+## recall
+
+`Agent._tool_recall` delegates to `sessions.recall(query)`
+(`modules/core/sessiondb.py`, FTS5 over past sessions). See
+[`data-model.md`](data-model.md) for the index, ranking and the LIKE fallback.
+Tool contract: keyword search over PAST sessions only - not for file search
+(that is `grep`).
+
+## Path handling
+
+All file tools resolve `~` via `Path(path).expanduser()` (read_file,
+write_file, edit_file, look). Paths arrive untrusted from the model; no
+other normalization happens (no chroot, no symlink policy) - the user runs
+NECRO with access to their own files by design (see security.md).
 
 ## Error convention
 

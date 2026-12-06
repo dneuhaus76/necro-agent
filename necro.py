@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """NECRO - minimal terminal agent harness (Python 3 stdlib only, Debian 13)."""
-import codecs, json, os, re, select, signal, socket
+import codecs, functools, json, os, select, signal, socket
 import sys, termios, threading, time, tty
 from pathlib import Path
 from types import SimpleNamespace
@@ -796,8 +796,11 @@ class App(KeyHandler, TurnMixin, ViewMixin):
             except Exception:
                 pass
         self.conns.clear()  # clear, not reassign: a concurrent done() may still hold the list
+@functools.lru_cache(maxsize=1)
 def load_emblem():
-    """Read the emblem (project root /emblem) - shown once at the top of the TUI log."""
+    """Read the emblem (project root /emblem) - shown once at the top of the TUI log.
+    Cached: the file is static during a run, so /clear and every restart of the
+    greet thread reuse the read instead of hitting the disk again."""
     p = Path(__file__).resolve().parent / "emblem"
     try:
         return p.read_text(encoding="utf-8").rstrip("\n")
@@ -871,14 +874,23 @@ def main():
             # menu, and a silent push on every start overwrites a manual change.
             # The user pushes it on demand with /tg_menu_update.
             app.tg_chats = TG_CHATS  # stranger alerts
-            # once on (re)start, greet the whitelisted chats so the user knows the bot is up
+            # greet the whitelisted chats ONLY once per chat (persistent flag in data/):
+            # crash-restarts or frequent redeploys would otherwise spam the same emblem.
+            # Delete the flag file to get the greeting back on the next start.
+            greet_flag = Path(os.environ.get("NECRO_DB", str(Path(__file__).resolve().parent / "data" / "necro.db"))).parent / ".tg_greeted"
             def _tg_greet():
+                if greet_flag.exists():
+                    return  # already greeted earlier in this data dir: stay silent
                 emblem = load_emblem()  # emblem as greeting (preformatted); fallback text
                 for _cid in TG_CHATS:
                     if emblem:
                         app.tg.send_pre(_cid, emblem)
                     else:
                         app.tg.send(_cid, "Telegram: active")
+                try:
+                    greet_flag.touch()  # mark as greeted (best effort: never block startup)
+                except OSError:
+                    pass
             threading.Thread(target=_tg_greet, daemon=True).start()
     startup_info(app)  # main info (emblem + status lines); /clear shows the same
     old, dec = termios.tcgetattr(fd), codecs.getincrementaldecoder("utf-8")("replace")

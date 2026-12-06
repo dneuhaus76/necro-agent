@@ -33,11 +33,11 @@ class ViewMixin:
             is_tg = lines_t[0].startswith("[telegram")
             is_queued = lines_t[0].startswith(self.cfg.QUEUED_TAG)  # queued head line: no prompt marker, muted
             for n, ln in enumerate(lines_t):
-                for j, l in enumerate(wrap_segs([(ln, "")], w - 2)):
+                for j, seg in enumerate(wrap_segs([(ln, "")], w - 2)):
                     sym = "" if (n == j == 0 and (is_peer or is_queued)) else (f"\x1b[0;1;m{self.cfg.MARK_USER} " if n == j == 0 else "  ")
                     base = ACCENT if is_peer else (TELEGRAM if is_tg else (MUTED if is_queued else USER))
                     sym_s = f"\x1b[0;{base}m{sym}\x1b[0m" if sym.strip() else sym
-                    L.append(sym_s + emit(l, base))
+                    L.append(sym_s + emit(seg, base))
         elif k == "agent":
             L = md_lines(t.strip("\n"), w, TEXT)
         elif k == "pre":  # preformatted (emblem): no word wrap, spaces preserved; faded dark green
@@ -48,7 +48,7 @@ class ViewMixin:
             L = [emit([(self.cfg.TOOL_EMOJI["thinking"] + " thinking..." + ("" if self.think else " (Ctrl-t to show)"), "i")], MUTED)]  # default via SSOT (palette.EMOJI); cfg 'tool_emoji' overrides
             if self.think:
                 for ln in t.strip("\n").split("\n"):
-                    L += [emit(l, MUTED, "┊ ") for l in wrap_segs([(ln, "i")], w - 2)]
+                    L += [emit(seg, MUTED, "┊ ") for seg in wrap_segs([(ln, "i")], w - 2)]
         elif k == "recall":
             # recall renders like the thinking line (gutter + italic) and follows the
             # ^t toggle: it is context lookup, not a tool action the user must audit.
@@ -60,7 +60,7 @@ class ViewMixin:
             L = [emit([(label + ("" if self.think else " (Ctrl-t to show)"), "i")], MUTED)]
             if self.think:
                 for ln in body:
-                    L += [emit(l, MUTED, "┊ ") for l in wrap_segs([(ln, "i")], w - 2)]
+                    L += [emit(seg, MUTED, "┊ ") for seg in wrap_segs([(ln, "i")], w - 2)]
         elif k == "tool":
             head, *body = t.rstrip().split("\n")
             sym = self.cfg.TOOL_EMOJI.get((head.split() or ["?"])[0], self.cfg.MARK_TOOL)  # cfg 'tool_emoji' overrides
@@ -76,8 +76,8 @@ class ViewMixin:
                 head_segs.append((" (Ctrl-x to show)" if is_edit else " (Ctrl-o to show)", "i"))
                 if err:  # signal the failure even while the body is collapsed
                     head_segs.append((" · error", "ie"))
-            for j, l in enumerate(wrap_segs(head_segs, w - 2)):
-                L.append(emit(l, head_color, (sym + " ") if j == 0 else " " * sw(sym)))
+            for j, seg in enumerate(wrap_segs(head_segs, w - 2)):
+                L.append(emit(seg, head_color, (sym + " ") if j == 0 else " " * sw(sym)))
             if shown and body:
                 for ln in body:
                     st = "e" if err else (("o" if ln.startswith("-") else "g" if ln.startswith("+") else "")
@@ -91,7 +91,7 @@ class ViewMixin:
             # per-block color override; errors ("error: ..." convention) are always red
             base = b.color or (ERROR if k == "error" or is_err(t) else MUTED)
             for ln in t.split("\n"):
-                L += [emit(l, base) for l in wrap_segs([(ln, "")], w)]
+                L += [emit(seg, base) for seg in wrap_segs([(ln, "")], w)]
         b.key, b.lines = key, L
         return L
     def build(self, w):
@@ -218,7 +218,7 @@ class ViewMixin:
         cwd_line = (f"\x1b[0;{_render.fg('panel_text')};{_render.bg('muted')}m{cwd_disp}{' ' * max(0, W - sw(cwd_disp))}\x1b[0m"
                     if time.time() - self._cwd_flash < 3.0  # cwd changed: flash the line for 3 s
                     else f"\x1b[0;{MUTED};{_render.bg('panel_bg')}m{cwd_disp}{' ' * max(0, W - sw(cwd_disp))}\x1b[0m")
-        inp_rows = {y + 2 + i: emit([(l, "")], USER) for i, l in enumerate(inp_plain)}
+        inp_rows = {y + 2 + i: emit([(seg, "")], USER) for i, seg in enumerate(inp_plain)}
         # incremental draw - a token tick re-renders the WHOLE screen (header + all
         # content + footer); on a remote client that is heavy and flickers. Only rows
         # that actually changed are written; the input rows are written last with the

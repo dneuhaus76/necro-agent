@@ -82,7 +82,7 @@ def tests(paths):
             failures.append({"test": m.group(1)})
             if len(failures) >= MAX_FINDINGS:
                 break
-    tail = [l for l in txt.splitlines() if re.search(r"\d+ (passed|failed)", l)]
+    tail = [ln for ln in txt.splitlines() if re.search(r"\d+ (passed|failed)", ln)]
     return {"ok": rc == 0, "runner_rc": rc, "findings": failures,
             "summary": tail[-1].strip() if tail else f"pytest rc {rc}"}
 

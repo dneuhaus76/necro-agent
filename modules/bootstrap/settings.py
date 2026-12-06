@@ -13,7 +13,7 @@ class Settings:
     cfg: dict = field(default_factory=dict)
     base_url: str = "http://127.0.0.1:8080/v1"
     model: str = ""
-    turn_max_steps: int = 25
+    turn_max_steps: int = 150
     turn_timeout_s: int = 3600
     session_max_turns: int = 200
     ctx_fallback: int = 8192
@@ -48,7 +48,7 @@ def build_settings(script_dir) -> Settings:
         # fail fast: an empty model id turns every request into a cryptic 400
         raise SystemExit("necro: no model set - set 'model' in necro.cfg or NECRO_MODEL")
 
-    s.turn_max_steps = int_setting("NECRO_TURN_MAX_STEPS", "turn_max_steps", 25, cfg)
+    s.turn_max_steps = int_setting("NECRO_TURN_MAX_STEPS", "turn_max_steps", 150, cfg)
     s.turn_timeout_s = int_setting("NECRO_TURN_TIMEOUT_S", "turn_timeout_s", 3600, cfg)
     s.session_max_turns = int_setting("NECRO_SESSION_MAX_TURNS", "session_max_turns", 200, cfg)
     s.ctx_fallback = int_setting("NECRO_CTX_FALLBACK", "ctx_fallback", 8192, cfg)

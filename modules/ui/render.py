@@ -271,8 +271,8 @@ def md_lines(text, width, base):
             # no emoji marker: a diamond in front of a headline reads like a list
             # bullet. The level lives in the style (h1 bold+underlined, deeper bold),
             # the accent in the user's chocolate color instead of the block grey.
-            for l in wrap_segs(inline(m[2], "bu" if len(m[1]) == 1 else "b"), width):
-                out.append(emit(l, USER))  # accent, not the block grey (see comment above)
+            for seg in wrap_segs(inline(m[2], "bu" if len(m[1]) == 1 else "b"), width):
+                out.append(emit(seg, USER))  # accent, not the block grey (see comment above)
         elif re.fullmatch(r"\s*([-*_])\1{2,}\s*", ln):
             out.append(emit([("─" * width, "")], MUTED))
         elif (m := re.match(r"(\s*)([-*+]|\d+[.)])\s+(.*)", ln)):
@@ -280,10 +280,10 @@ def md_lines(text, width, base):
             if (t := re.match(r"\[([ xX])\]\s+(.*)", body) if m[2] in "-*+" else None):
                 mark, body = TASK[t[1].lower()], t[2]  # task list: checkbox replaces the bullet
             pre = " " * len(m[1]) + (mark or ("•" if m[2] in "-*+" else m[2])) + " "
-            for k, l in enumerate(wrap_segs(inline(body), width - sw(pre))):
-                out.append(emit(l, base, pre if k == 0 else " " * sw(pre)))
+            for k, seg in enumerate(wrap_segs(inline(body), width - sw(pre))):
+                out.append(emit(seg, base, pre if k == 0 else " " * sw(pre)))
         elif (m := re.match(r">\s?(.*)", ln)):
-            out += [emit(l, base, "│ ") for l in wrap_segs(inline(m[1], "i"), width - 2)]
+            out += [emit(seg, base, "│ ") for seg in wrap_segs(inline(m[1], "i"), width - 2)]
         elif s.startswith("|") and "|" in s[1:]:
             j = i  # collect the consecutive table block (current line is rows[i-1])
             while j < len(rows) and rows[j].strip().startswith("|") and "|" in rows[j].strip()[1:]:
@@ -292,10 +292,10 @@ def md_lines(text, width, base):
                 out += table_lines(rows[i - 1:j], width, base)
                 i = j  # next loop top: ln = rows[j], i becomes j+1
                 continue
-            out += [emit(l, base) for l in wrap_segs(inline(s), width)]
+            out += [emit(seg, base) for seg in wrap_segs(inline(s), width)]
         elif not s:
             if out and out[-1] != "":
                 out.append("")
         else:
-            out += [emit(l, base) for l in wrap_segs(inline(s), width)]
+            out += [emit(seg, base) for seg in wrap_segs(inline(s), width)]
     return out

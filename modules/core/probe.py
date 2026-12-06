@@ -277,8 +277,8 @@ def _models_info(base, model, ctx_fallback, token):
             if any(key in m for key in CTX_KEYS):  # hosted API (DeepSeek, OpenRouter): flat fields
                 return _flat_info(base, model, ctx_fallback, m)
             # plain llama.cpp (no context_length field): args only
-            def g(flag):
-                return _arg(args, flag)
+            def g(flag, _args=args):  # bind loop variable: closure runs after the loop
+                return _arg(_args, flag)
             info["status"] = (m.get("status") or {}).get("value", "")
             if v := g("--ctx-size"):
                 try:

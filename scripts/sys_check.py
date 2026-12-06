@@ -16,7 +16,6 @@ missing (reports {"error": ...} for that section instead of crashing)."""
 import json
 import re
 import shutil
-import socket
 import subprocess
 import sys
 

@@ -10,6 +10,7 @@ _SCHEMA = (
     ("table", "turns_fts"),  # FTS5 index for recall()
     ("trigger", "turns_ai"), ("trigger", "turns_ad"),  # keep the index in sync
     ("column", "session"),  # column of turns; pre-session DBs lack it -> migration
+    ("index", "idx_turns_session"), ("index", "idx_traces_ts"),  # lookup indexes (added retroactively)
 )
 PRUNE_DAYS = 7  # retention horizon of turns/traces (= recall() reach)
 WAL_LIMIT = 4 * 1024 * 1024  # max WAL file size in bytes (checkpoint truncates above it)
@@ -48,6 +49,11 @@ class SessionDB:
                     # per-turn metrics trace (replaces the data/necro.jsonl file);
                     # full JSON blob per row so new metric fields need no schema change
                     self.db.execute("CREATE TABLE IF NOT EXISTS traces (id INTEGER PRIMARY KEY, ts TEXT NOT NULL, data TEXT NOT NULL)")
+                    # indexes: without them every sync()/prune() scan ran on the
+                    # full turns table (SCAN turns in EXPLAIN QUERY PLAN).
+                    # session -> sync() tail match + prune(); ts -> trace() range filters.
+                    self.db.execute("CREATE INDEX IF NOT EXISTS idx_turns_session ON turns(session)")
+                    self.db.execute("CREATE INDEX IF NOT EXISTS idx_traces_ts ON traces(ts)")
                     # FTS5 index over the turns table (external content) for cross-session
                     # keyword search (recall tool); triggers keep it in sync with sync()/pruning
                     had_fts = bool(self.db.execute("SELECT 1 FROM sqlite_master WHERE name = 'turns_fts'").fetchone())

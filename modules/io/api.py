@@ -390,8 +390,8 @@ class PeerAPI:
             # timeout apart from a user abort (both set stop) - the parent then
             # gets "turn timeout (watchdog, N s)" instead of a bare "aborted"
             self.app._watchdog_fired = None
-            def _wd_fire():
-                self.app._watchdog_fired = tmo
+            def _wd_fire(_tmo=tmo):  # bind loop variable: timer may fire after the loop
+                self.app._watchdog_fired = _tmo
                 self.app.stop.set()
             watchdog = threading.Timer(tmo, _wd_fire)
             watchdog.start()

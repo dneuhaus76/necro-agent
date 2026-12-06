@@ -340,7 +340,6 @@ class TelegramBot:
             os.unlink(tmp)
     def _inbox_dir(self):
         """Per-instance inbox subdir (0o700): local users cannot plant files here."""
-        import hashlib
         d = os.path.join(TG_INBOX, hashlib.sha256(self.token.encode()).hexdigest()[:8])
         os.makedirs(d, mode=0o700, exist_ok=True)
         return d

@@ -47,6 +47,8 @@ def test_load_cfg_first_file_wins(tmp_path, monkeypatch):
 def test_load_cfg_invalid_json_is_skipped(tmp_path, monkeypatch):
     (tmp_path / "necro.cfg").write_text("[not, an, object]")
     monkeypatch.chdir(tmp_path)
+    # Isolate HOME: Path.home() must not pick up the real user config.
+    monkeypatch.setenv("HOME", str(tmp_path / "empty-home"))
     path, cfg = load_cfg(tmp_path)
     assert path is None and cfg == {}
 

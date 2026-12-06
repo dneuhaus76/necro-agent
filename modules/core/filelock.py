@@ -44,7 +44,8 @@ def file_lock(path, timeout=10.0):
                 if e.errno not in (errno.EAGAIN, errno.EWOULDBLOCK):
                     raise
                 if time.monotonic() - t0 >= timeout:
-                    raise TimeoutError(f"file busy: {path} (lock held > {timeout:.0f}s)")
+                    raise TimeoutError(
+                        f"file busy: {path} (lock held > {timeout:.0f}s)") from e
                 time.sleep(POLL)
         yield
     finally:
