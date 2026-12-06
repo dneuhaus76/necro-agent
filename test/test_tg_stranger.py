@@ -234,3 +234,36 @@ def test_rate_limit_allows_after_gap():
     b._route({"update_id": 31, "message": {
         "text": "y", "chat": {"id": 111}, "from": {}}})
     assert len(b.q) == 2
+
+
+def test_rate_limit_dropped_message_gets_notice():
+    """Nag guard: a dropped message answers once with 'too fast' (not silence)."""
+    b = _bot(["111"])
+    sent = []
+    b.send = lambda cid, text: sent.append((cid, text))
+    b._route({"update_id": 40, "message": {
+        "text": "one", "chat": {"id": 111}, "from": {}}})
+    b._route({"update_id": 41, "message": {
+        "text": "two", "chat": {"id": 111}, "from": {}}})
+    assert len(b.q) == 1  # still dropped
+    assert sent == [(111, "(too fast - please wait a moment)")]
+
+
+def test_rate_limit_nag_is_guarded():
+    """Nag guard: repeated fast messages get at most one notice per TG_NAG_MIN_GAP_S."""
+    import time as _t
+    from modules.io.tg import TG_NAG_MIN_GAP_S
+    b = _bot(["111"])
+    sent = []
+    b.send = lambda cid, text: sent.append((cid, text))
+    b._route({"update_id": 50, "message": {
+        "text": "one", "chat": {"id": 111}, "from": {}}})
+    for uid in (51, 52):  # two fast messages: second one nags, third is silent
+        b._route({"update_id": uid, "message": {
+            "text": "x", "chat": {"id": 111}, "from": {}}})
+    assert len(sent) == 1  # only the first drop nags (within the nag gap)
+    # after the nag gap: a new notice is allowed again
+    b._last_nag_at[111] = _t.monotonic() - TG_NAG_MIN_GAP_S - 0.1
+    b._route({"update_id": 53, "message": {
+        "text": "y", "chat": {"id": 111}, "from": {}}})
+    assert len(sent) == 2

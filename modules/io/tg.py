@@ -6,6 +6,7 @@ TG_DESC_MAX = 256
 TG_COMMAND_NAME = re.compile(r"^[a-z0-9_]{1,32}$")
 TG_INBOX = "/tmp/necro-tg"  # incoming files land here (per-instance subdir with 0o700, see _inbox_dir)
 TG_RATE_MIN_GAP_S = 2.0  # min seconds between two accepted messages per chat (flood guard)
+TG_NAG_MIN_GAP_S = 10.0  # min seconds between two "too fast" notices per chat (nag guard)
 class TelegramBot:
     """Long-polling Telegram client (pi-telegram-plus-style): incoming text messages
     become agent turns, the final agent reply is sent back. Stdlib only."""
@@ -19,6 +20,7 @@ class TelegramBot:
         self.rich = rich
         self.whitelist, self.stranger_q = list(whitelist), []
         self._last_msg_at = {}  # chat_id -> monotonic ts of last ACCEPTED msg (rate limit)
+        self._last_nag_at = {}  # chat_id -> monotonic ts of last "too fast" notice (nag guard)
         threading.Thread(target=self._loop, daemon=True).start()
     def _api(self, method, **params):
         """One Bot API call; returns the full response dict (result / error_code)."""
@@ -71,7 +73,13 @@ class TelegramBot:
         now = time.monotonic()
         last = self._last_msg_at.get(chat_id)
         if last is not None and now - last < TG_RATE_MIN_GAP_S:
-            return  # too fast: drop silently, do not queue (no prompt inflation)
+            # too fast: drop, but tell the user once per 10 s so silence does
+            # not look like a dead bot (nag guard)
+            nag = self._last_nag_at.get(chat_id)
+            if nag is None or now - nag >= TG_NAG_MIN_GAP_S:
+                self._last_nag_at[chat_id] = now
+                self.send(chat_id, "(too fast - please wait a moment)")
+            return
         self._last_msg_at[chat_id] = now
         # incoming media: download to TG_INBOX, then route as a text prompt
         # carrying the local path (the agent reads it with its file tools)

@@ -244,7 +244,7 @@ def test_schema_spec_is_the_single_source_for_the_fast_path(tmp_path):
     """The old fast path counted against a hard-coded 7. Now the count comes from
     _SCHEMA: a complete DB matches exactly, a fresh DB builds it."""
     db = SessionDB(str(tmp_path / "spec.db"))
-    assert db._schema_count() == len(_SCHEMA) == 7
+    assert db._schema_count() == len(_SCHEMA) == 9
     db.db.execute("DROP TRIGGER turns_ad")
     assert db._schema_count() == len(_SCHEMA) - 1  # a missing object is detected
     db.close()

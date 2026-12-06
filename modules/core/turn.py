@@ -150,6 +150,11 @@ class TurnMixin:
                 err = f"{type(e).__name__}: {e}"
             self._last_turn_error = err  # abort reason for the peer reply (do_POST)
             self.add("error", err)  # aborted gets the error colour, like an LLM connection failure
+            for cid in mirror:  # a telegram user must not wait in silence after an abort
+                try:
+                    self.tg.send(cid, f"❌ {err}")
+                except Exception:
+                    pass  # a failed notice must not mask the original error
         finally:
             try:  # the trace must not break the turn (e.g. disk full)
                 self.sessions.trace(ts=time.strftime("%Y-%m-%dT%H:%M:%S"), model=self.model,

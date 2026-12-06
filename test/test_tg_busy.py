@@ -234,3 +234,34 @@ def test_console_turn_stays_silent_when_tg_off(monkeypatch):
     while app.busy and time.time() < deadline:
         time.sleep(0.05)
     assert app.sent == []
+
+
+def test_turn_error_goes_to_telegram(monkeypatch):
+    """An aborted turn must not end in silence: the chat gets the error text."""
+    import necro
+    monkeypatch.setattr(necro, "REMOTE", False)
+
+    class _Boom(_Agent):
+        def stream(self, tools=None):
+            raise RuntimeError("llm down")
+
+    app = _app(0)
+    app.agent = _Boom(0)
+    necro.App.turn(app, chat_id=7)
+    assert any(t.startswith("❌") and "llm down" in t for t in [t for _, t in app.sent])
+
+
+def test_tg_send_failure_does_not_mask_error(monkeypatch):
+    """A failing tg.send() during the error notice must not break the turn."""
+    import necro
+    monkeypatch.setattr(necro, "REMOTE", False)
+
+    class _Boom(_Agent):
+        def stream(self, tools=None):
+            raise RuntimeError("llm down")
+
+    app = _app(0)
+    app.agent = _Boom(0)
+    app.tg.send = lambda cid, t: (_ for _ in ()).throw(OSError("net down"))
+    necro.App.turn(app, chat_id=7)  # must not raise
+    assert app._last_turn_error == "RuntimeError: llm down"
