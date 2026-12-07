@@ -111,7 +111,8 @@ class TurnMixin:
                         # tool calls) ends silently in the TUI - the user sees the
                         # thinking block, then an idle prompt, and assumes it stalled.
                         # Show a marker so "done with no visible output" is visible.
-                        self.add("info", "(no output - turn ended with reasoning only)")
+                        self.add("info", "(no output - turn ended without text; "
+                                         "check state before retrying)")
                     return
                 tt = time.monotonic()
                 results = []

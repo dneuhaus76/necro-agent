@@ -648,6 +648,14 @@ def _make_handler(api):
                 # shorten task; stagnation -> reword; error -> retry). _last_turn_error
                 # is reset at the start of every turn, so it reflects THIS turn.
                 terr = getattr(app, "_last_turn_error", None)
-                result = f"(aborted: {terr})" if terr else "(no output)"
+                if terr:
+                    result = f"(aborted: {terr})"
+                elif ntools:
+                    # work was done this turn, but the last stream ended with
+                    # reasoning only - say so, don't pretend nothing happened
+                    result = (f"(no final text after {ntools} tool call(s) - "
+                              f"work was done, no summary given)")
+                else:
+                    result = "(no output)"
             self._ok(200, {"result": result, "tool_calls": ntools})
     return H
