@@ -11,12 +11,10 @@ import pytest
 def api(tmp_path, monkeypatch):
     d = tmp_path / "peers"
     d.mkdir()
-    monkeypatch.setenv("NECRO_PEER_DIR", str(d))
-    import importlib
     import modules.io.api as api_mod
-    importlib.reload(api_mod)
-    # local peers need a live PID - use this test process (always alive)
-    api_mod._LOCAL_IP = "127.0.0.1"
+    monkeypatch.setattr(api_mod, "PEER_DIR", d)  # direct: the env var alone would not move the imported module
+    monkeypatch.setattr(api_mod, "_LOCAL_IP", "127.0.0.1")  # deterministic: no live-IP probe
+    monkeypatch.setattr(api_mod, "_LIST_CACHE", {"sig": None, "ts": 0.0, "out": []})  # fresh: no cached list from another test
     return api_mod, d
 
 

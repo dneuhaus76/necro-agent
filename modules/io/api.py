@@ -1,7 +1,7 @@
 """Peer API: a tiny local HTTP server so sibling NECRO instances can delegate
 full agent turns to each other. Ephemeral port (bind 0), discovery via /tmp/necro/necro-{id}.json,
 token auth from the discovery file. One-shot: the prompt runs as a normal turn in the peer's UI."""
-import json, os, queue, secrets, socket, threading, time, weakref
+import json, os, queue, secrets, socket, sys, threading, time, weakref
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -41,11 +41,19 @@ _ALIVE_CACHE = {}  # {(ip, port): (alive, ts)} - peer_instances() runs 2-3x per 
                    # cross-container peer (2 s timeout each) added up to ~8-24 s of
                    # latency PER STEP with 4 peers. TTL cache like peer_busy().
 ALIVE_TTL = 5  # seconds - liveness is a hint, not a contract (same as PEER_BUSY_TTL)
+CACHE_MAX = 64  # bound memory: evict expired entries above this size
+def _evict_expired(cache: dict, ttl: float, now: float) -> None:
+    """Drop expired entries when the cache grows past CACHE_MAX (bounded memory)."""
+    if len(cache) < CACHE_MAX:
+        return
+    for k in [k for k, (_, ts) in cache.items() if now - ts >= ttl]:
+        del cache[k]
 def _http_alive(ip, port, token, timeout=2):
     """Cross-container liveness: PID namespace differs, so use the HTTP health endpoint.
     Only SUCCESS is cached for ALIVE_TTL s; a failed check is NOT cached (see below)
     so the caller's grace-period logic sees consecutive failures."""
     now = time.time()
+    _evict_expired(_ALIVE_CACHE, ALIVE_TTL, now)
     c = _ALIVE_CACHE.get((ip, port))
     if c is not None and now - c[1] < ALIVE_TTL:
         return c[0]
@@ -129,8 +137,11 @@ def _peer_instances_scan():
                 _PEER_FAILURE_SINCE.pop(str(f), None)  # alive again, reset timer
         else:
             # local peer: PID liveness check (same PID namespace - confirmed death)
+            pid = d.get("pid")
+            if not isinstance(pid, int):
+                continue  # malformed entry (no pid / wrong type): keep, re-check next time
             try:
-                os.kill(d["pid"], 0)
+                os.kill(pid, 0)
             except ProcessLookupError:
                 try:
                     f.unlink()  # stale: process is gone
@@ -139,8 +150,6 @@ def _peer_instances_scan():
                 continue
             except PermissionError:
                 pass  # the pid lives but belongs to another user - keep it
-            except Exception:
-                continue  # malformed entry (no pid / wrong type): keep, re-check next time
         out.append(d)
     return out
 def peer_health(inst, timeout=2):
@@ -161,6 +170,7 @@ def peer_busy(inst, timeout=1):
     """Cached busy status of a peer (TTL PEER_BUSY_TTL) for the tool description
     and idle-first routing. None when unknown (never checked / check failed)."""
     now = time.time()
+    _evict_expired(_PEER_BUSY, PEER_BUSY_TTL, now)
     c = _PEER_BUSY.get(inst["id"])
     if c is not None and now - c[1] < PEER_BUSY_TTL:
         return c[0]
@@ -276,6 +286,122 @@ def peer_prompt(inst, task, timeout=None, hops=1, budget_left=None):
     if not isinstance(o, dict) or "result" not in o:
         return f"error: peer {inst['id']} sent a malformed reply (no 'result' field)"
     return f"[peer {inst['id']}] {o['result']} ({o.get('tool_calls', 0)} tool calls)"
+# config injected by necro.py via set_peer_cfg() - defaults keep the module
+# importable standalone (tests patch these globals directly)
+TOOLS = []
+PEER_MAX_HOPS = 1
+PEER_TURN_SUBAGENTS = False
+
+
+def set_peer_cfg(tools, max_hops, subagents):
+    """One config point: necro.py registers the live tool list and hop caps."""
+    global TOOLS, PEER_MAX_HOPS, PEER_TURN_SUBAGENTS
+    TOOLS = tools
+    PEER_MAX_HOPS = max_hops
+    PEER_TURN_SUBAGENTS = subagents
+
+
+def peer_turn_tools(hops):
+    """multi-hop: toolset of a PEER turn (hops = hop number of this turn,
+    1 = direct call from a local turn). peer: only while hops < PEER_MAX_HOPS
+    (the chain budget in peer_prompt caps the receiver's watchdog). consult: always
+    (bounded, no tools). delegate: only when PEER_TURN_SUBAGENTS is on - a peer
+    that pulls in a third server blocks the caller for the whole sub-run.
+    Local turns are unchanged."""
+    names = {t["function"]["name"] for t in TOOLS}
+    keep = set(names) - {"delegate", "peer"}
+    if hops < PEER_MAX_HOPS:
+        keep.add("peer")
+    if PEER_TURN_SUBAGENTS:
+        keep.add("delegate")
+    return [t for t in TOOLS if t["function"]["name"] in keep]
+PEER_TOOL = {"type": "function", "function": {"name": "peer", "description":
+                  "Delegate a full agent turn to a sibling NECRO instance on this machine "
+                  "(own context, own model - it runs the task in its own UI and returns the final reply). "
+                  "Use for parallel work or when the sibling has a different model. "
+                  "If the peer is busy, your task is queued and runs after the current turn. "
+                  "Returns an error if the peer is offline - retry later in that case. "
+                  "If the reply ends with 'NEED: <question>' the peer lacked a fact - answer it and "
+                  "call peer again with the same task plus your answer. Same dialog, max 3 rounds. "
+                  "Instances: (none)",
+                  "parameters": {"type": "object", "required": ["task"], "properties": {
+                      "task": {"type": "string", "description": "Self-contained task description"},
+                      "instance": {"type": "string",
+                                   "description": "Sibling instance id (default: first available)"}}}}}
+_peer_refresh_sig = None  # last built peer tool description (change guard, see peer_refresh)
+_peer_refresh_at = 0.0  # monotonic ts of the last discovery scan (TTL guard)
+PEER_REFRESH_TTL_S = 2.0  # min seconds between two discovery scans (glob + HTTP health)
+def peer_refresh():
+    """Refresh the peer tool description with the current sibling instances (discovery files).
+    Each instance shows its busy status (cached, 5 s TTL) - idle peers are
+    preferred for routing (see Agent._tool_peer). Grandchildren (claimed
+    by my children) stay out of the list - parent-child routing only.
+    Two guards: (1) a scan runs at most every PEER_REFRESH_TTL_S seconds,
+    (2) the description is only rebuilt when the instance set / busy states
+    actually changed. Without (1) every agent step paid glob + per-peer HTTP
+    health even when nothing moved."""
+    global _peer_refresh_sig, _peer_refresh_at
+    now = time.monotonic()
+    if now - _peer_refresh_at < PEER_REFRESH_TTL_S:
+        return  # too fresh: the cached description still stands
+    _peer_refresh_at = now
+    ps = []
+    try:
+        excl = peer_excluded_ids()
+        ps = [x for x in peer_instances()  # not myself (PID is not unique across containers)
+              if x["id"] != OWN_ID and x["id"] not in excl]
+    except Exception as e:
+        print(f"necro: peer discovery failed: {type(e).__name__}: {e}", file=sys.stderr)
+    def _line(p):
+        b = peer_busy(p)  # True/False/None (unknown, 5 s TTL cache in api.py)
+        state = "busy" if b else "idle" if b is False else "status unknown"
+        # model/url/tools are optional (older instances do not publish them)
+        who = f", {p['model']} @ {p.get('url') or '?'}" if p.get("model") else ""
+        # capability beats guessing: the caller sees what the peer can actually run
+        cap = f", tools: {','.join(p['tools'])}" if p.get("tools") else ""
+        return f"{p['id']} (pid {p['pid']}, {p['cwd']}, {state}{who}{cap})"
+    desc = PEER_TOOL["function"]["description"].rsplit("Instances: ", 1)[0] + \
+        ("Instances: " + "; ".join(_line(p) for p in ps) if ps
+         else "Instances: (none - no sibling NECRO running)")
+    # rebuild the description only when it actually changed (instance set or a
+    # busy-state flip) - peer_busy() itself is TTL-cached (5 s), so this guard
+    # mainly saves the string rebuild + dict write on every unchanged step
+    if desc == _peer_refresh_sig:
+        return
+    _peer_refresh_sig = desc
+    PEER_TOOL["function"]["description"] = desc
+def peer_status_loop(app):
+    """Delayed peer status for the Peer-API line (like the model probe in
+    the header): first check after 3 s, then every 30 s; the line is green (ACCENT)
+    while a peer is online, neutral (MUTED) otherwise. Redraws only on state change.
+    The block is read from app on every iteration - /clear//new replaces it."""
+    from modules.ui.render import ACCENT, MUTED
+    stop = getattr(app, "stop", None)  # optional: tests use an app without stop
+
+    def _stopped():
+        return stop is not None and stop.is_set()
+
+    last, last_blk = None, None
+    time.sleep(3)  # first check after 3 s
+    while not _stopped():  # stop with the app: no polling after shutdown
+        try:
+            ps = [x for x in peer_instances() if x["id"] != OWN_ID]
+        except Exception:
+            ps = []
+        state = tuple(sorted(x["id"] for x in ps))
+        blk = getattr(app, "peer_blk", None)
+        if blk is not None and (state != last or blk is not last_blk):
+            # color change (peer online/offline) OR a fresh block after /clear//new
+            last, last_blk = state, blk
+            with app.lock:
+                blk.color = ACCENT if state else MUTED
+            app.dirty = True
+        for _ in range(60):  # 30 s in 0.5 s slices: react fast to stop
+            if _stopped():
+                return
+            time.sleep(0.5)
+
+
 class PeerAPI:
     def __init__(self, app, host="127.0.0.1", port=0, peer_turn_timeout=PEER_TURN_TIMEOUT_FALLBACK,
                  model=None, url=None, tools_list=None):

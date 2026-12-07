@@ -109,6 +109,7 @@ def test_peer_refresh_shows_tools(monkeypatch):
     monkeypatch.setattr(api_mod, "peer_instances", lambda: inst)
     monkeypatch.setattr(api_mod, "OWN_ID", "self")
     monkeypatch.setattr(api_mod, "peer_busy", lambda p: False)
+    from modules.io import api as _api; _api._peer_refresh_at = 0.0; _api._peer_refresh_sig = None  # bypass both guards: this test needs a fresh scan and rebuild
     necro.peer_refresh()
     desc = necro.PEER_TOOL["function"]["description"]
     assert "tools: bash,look" in desc

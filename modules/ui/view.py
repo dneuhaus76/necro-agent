@@ -16,8 +16,8 @@ def git_branch():
         try:
             _GIT_BRANCH = subprocess.run(["git", "rev-parse", "--abbrev-ref", "HEAD"],
                                          capture_output=True, text=True, timeout=3).stdout.strip()
-        except Exception:
-            _GIT_BRANCH = ""
+        except (OSError, subprocess.TimeoutExpired):
+            _GIT_BRANCH = ""  # git missing or slow: no branch in the header
     return _GIT_BRANCH
 
 class ViewMixin:
@@ -125,6 +125,14 @@ class ViewMixin:
         W, H = shutil.get_terminal_size((80, 24))
         spin = self.cfg.SPINNER[int(time.time() * 10) % 10] if self.busy else " "
         inp_plain, cur_row, cur_col = self.input_lines(spin, W)
+        # diagnostic log only (no behaviour change): a spin_only tick while idle is
+        # the race window where a busy braille frame can be the last thing written
+        # to the input row - the user then sees a braille char instead of '›'.
+        # Log every occurrence so the fault log shows WHEN it can happen.
+        if not self.busy and spin_only:
+            from modules.core import faultlog  # lazy: only on the idle-tick path
+            faultlog.write("warn", "spinner race: spin_only tick while idle "
+                                   f"(frame {spin!r} vs prompt marker {self.cfg.MARK_USER!r})")
         n_in = len(inp_plain)
         # 2 header lines + 1 separator + footer (hint/sep/input x n_in/sep/cwd/status)
         ch = max(H - 9 - (n_in - 1), 1)  # wrapped input lines take room from the content

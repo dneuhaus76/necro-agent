@@ -328,6 +328,7 @@ def test_peer_refresh_hides_grandchild(monkeypatch):
     monkeypatch.setattr(api, "peer_busy", lambda p: False)
     api.peer_set_claim("b2", "a1", "claim")
     try:
+        from modules.io import api as _api; _api._peer_refresh_at = 0.0; _api._peer_refresh_sig = None  # bypass both guards: this test needs a fresh scan and rebuild
         necro.peer_refresh()
         desc = necro.PEER_TOOL["function"]["description"]
         assert "a1" in desc and "b2" not in desc

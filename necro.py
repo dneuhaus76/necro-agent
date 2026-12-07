@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """NECRO - minimal terminal agent harness (Python 3 stdlib only, Debian 13)."""
-import codecs, functools, json, os, select, signal, socket
+import codecs, functools, json, operator, os, select, signal, socket
 import sys, termios, threading, time, tty
 from pathlib import Path
 from types import SimpleNamespace
 _SCRIPT_DIR = Path(__file__).resolve().parent
 from modules.bootstrap.config import (  # noqa: E402
     load_cfg as _load_cfg, int_setting as _int_setting, flag_setting as _flag_setting,
-    cap_key as _cap_key, cap as _cap, num, read_version as _read_version_file,
+    cap_key as _cap_key, cap as _cap, num, read_version as _read_version_file, db_path,
 )
 from modules.bootstrap.settings import build_settings as _build_settings  # noqa: E402
 
@@ -125,7 +125,7 @@ PEER_TAG = TOOL_EMOJI["peer"]  # peer-line prefix (detection + Peer-API); defaul
 QUEUED_TAG = TOOL_EMOJI["queued"] + " queued"  # queued-prompt head line (detection + render; view.py paints it MUTED)
 from modules.ui.render import MUTED, TELEGRAM, ACCENT  # noqa: E402
 # DB lives in data/ (WAL mode creates -wal/-shm side files that would clutter the project root)
-DB_PATH = Path(os.environ.get("NECRO_DB", str(Path(__file__).resolve().parent / "data" / "necro.db")))  # per instance override
+DB_PATH = db_path()  # SSOT: modules.bootstrap.config.db_path() owns the default expression
 # inference-server probes extracted to modules/core/probe.py (pure functions of base+model)
 from modules.core import inference, probe, providers
 from modules.core import agent as agent_mod  # agent loop (inference + tool execution)
@@ -212,6 +212,15 @@ if _skills := skills_hint():  # static per install -> belongs in the cacheable p
     SYSTEM += " " + _skills
 if CONTEXT_MD:
     SYSTEM += f"\n\nProject instructions ({', '.join(CONTEXT_MD_PATHS)}):\n{CONTEXT_MD}"
+def system_prompt():
+    """SYSTEM (static rules) + the session facts: cwd, date, live tool names.
+    Called at App start and after /cd or /clear so the prompt never states a
+    stale working dir, a stale date or a tool that is not wired. The facts sit
+    at the END of the prefix (cheap to re-send, the rule block stays cacheable)."""
+    names = ", ".join(t["function"]["name"] for t in TOOLS)
+    return (f"{SYSTEM}\nWorking dir: {os.getcwd()}. Today: {time.strftime('%Y-%m-%d')}. "
+            f"Tools: {names}. Prefer these over guessing paths. "
+            f"If you need the exact time, run `date +%F`.")
 from modules.io.tools import (BASH_TIMEOUT, TOOL_OUT_CAP, GREP_MAX_COUNT,  # SSOT: bash timeout, output cap, grep match cap
                               LOOK_MAX_BYTES)  # SSOT: look size limit (tool description)
 def tool(name, desc, opt=(), types=None, **props):
@@ -219,6 +228,10 @@ def tool(name, desc, opt=(), types=None, **props):
     return {"type": "function", "function": {"name": name, "description": desc, "parameters": {
         "type": "object", "required": [k for k in props if k not in opt],
         "properties": {k: {"type": types.get(k, "string"), "description": v} for k, v in props.items()}}}}
+# peer discovery lives in modules/io/api.py (one module owns the peer lifecycle).
+# Re-exported here: tests and callers keep using "necro.peer_refresh()" etc.
+from modules.io.api import (PEER_TOOL, peer_refresh, peer_status_loop,  # noqa: F401
+                            peer_turn_tools, set_peer_cfg)
 TOOLS = [
     tool("bash", f"Shell ({BASH_TIMEOUT}s timeout, cap {TOOL_OUT_CAP}). stderr→stdout. cwd per call.",
                  command="Shell command"),
@@ -258,6 +271,10 @@ if SWARM:
     TOOLS.append(tool("consult", _CONSULT_PREFIX + swarm_agents_str(SWARM),
                       model="Target swarm model name", question="Question or topic for the consultation"))
 SUB_TOOLS = [t for t in TOOLS if t["function"]["name"] not in ("delegate", "consult", "peer")]  # no recursion / ping-pong
+# peer tool + hop caps: api.py owns the peer description and tool filtering
+if REMOTE:  # peer-API / sibling instances are a remote feature - off by default
+    TOOLS.append(PEER_TOOL)
+set_peer_cfg(TOOLS, PEER_MAX_HOPS, PEER_TURN_SUBAGENTS)
 _swarm_refresh_sig = None  # last built agent list (change guard, see swarm_tool_refresh)
 
 
@@ -278,100 +295,29 @@ def swarm_tool_refresh():
             t["function"]["description"] = _DELEGATE_PREFIX + s
         elif n == "consult":
             t["function"]["description"] = _CONSULT_PREFIX + s
-def peer_turn_tools(hops):
-    """multi-hop: toolset of a PEER turn (hops = hop number of this turn,
-    1 = direct call from a local turn). peer: only while hops < PEER_MAX_HOPS
-    (the chain budget in peer_prompt caps the receiver's watchdog). consult: always
-    (bounded, no tools). delegate: only when PEER_TURN_SUBAGENTS is on - a peer
-    that pulls in a third server blocks the caller for the whole sub-run.
-    Local turns are unchanged."""
-    names = {t["function"]["name"] for t in TOOLS}
-    keep = set(names) - {"delegate", "peer"}
-    if hops < PEER_MAX_HOPS:
-        keep.add("peer")
-    if PEER_TURN_SUBAGENTS:
-        keep.add("delegate")
-    return [t for t in TOOLS if t["function"]["name"] in keep]
-PEER_TOOL = tool("peer", "Delegate a full agent turn to a sibling NECRO instance on this machine "
-                  "(own context, own model - it runs the task in its own UI and returns the final reply). "
-                  "Use for parallel work or when the sibling has a different model. "
-                  "If the peer is busy, your task is queued and runs after the current turn. "
-                  "Returns an error if the peer is offline - retry later in that case. "
-                  "If the reply ends with 'NEED: <question>' the peer lacked a fact - answer it and "
-                  "call peer again with the same task plus your answer. Same dialog, max 3 rounds. "
-                  "Instances: (none)",
-                  opt=("instance",), task="Self-contained task description",
-                  instance="Sibling instance id (default: first available)")
-if REMOTE:  # peer-API / sibling instances are a remote feature - off by default
-    TOOLS.append(PEER_TOOL)
-def system_prompt():
-    """SYSTEM (static rules) + the session facts: cwd, date, live tool names.
-    Called at App start and after /cd or /clear so the prompt never states a
-    stale working dir, a stale date or a tool that is not wired. The facts sit
-    at the END of the prefix (cheap to re-send, the rule block stays cacheable)."""
-    names = ", ".join(t["function"]["name"] for t in TOOLS)
-    return (f"{SYSTEM}\nWorking dir: {os.getcwd()}. Today: {time.strftime('%Y-%m-%d')}. "
-            f"Tools: {names}. Prefer these over guessing paths. "
-            f"If you need the exact time, run `date +%F`.")
-_peer_refresh_sig = None  # last built peer tool description (change guard, see peer_refresh)
-def peer_refresh():
-    """Refresh the peer tool description with the current sibling instances (discovery files).
-    Each instance shows its busy status (cached, 5 s TTL) - idle peers are
-    preferred for routing (see Agent._tool_peer). Grandchildren (claimed
-    by my children) stay out of the list - parent-child routing only.
-    Guard: peer_refresh() runs every agent step in remote mode - only rebuild
-    the description when the instance set / busy states actually changed.
-    Rebuilding = glob + per-peer HTTP health + string rebuild, all wasted work
-    when nothing moved."""
-    global _peer_refresh_sig
-    ps = []
-    try:
-        from modules.io.api import peer_instances, peer_busy, OWN_ID, peer_excluded_ids
-        excl = peer_excluded_ids()
-        ps = [x for x in peer_instances()  # not myself (PID is not unique across containers)
-              if x["id"] != OWN_ID and x["id"] not in excl]
-    except Exception as e:
-        print(f"necro: peer discovery failed: {type(e).__name__}: {e}", file=sys.stderr)
-    def _line(p):
-        b = peer_busy(p)  # True/False/None (unknown, 5 s TTL cache in api.py)
-        state = "busy" if b else "idle" if b is False else "status unknown"
-        # model/url/tools are optional (older instances do not publish them)
-        who = f", {p['model']} @ {p.get('url') or '?'}" if p.get("model") else ""
-        # capability beats guessing: the caller sees what the peer can actually run
-        cap = f", tools: {','.join(p['tools'])}" if p.get("tools") else ""
-        return f"{p['id']} (pid {p['pid']}, {p['cwd']}, {state}{who}{cap})"
-    desc = PEER_TOOL["function"]["description"].rsplit("Instances: ", 1)[0] + \
-        ("Instances: " + "; ".join(_line(p) for p in ps) if ps
-         else "Instances: (none - no sibling NECRO running)")
-    # rebuild the description only when it actually changed (instance set or a
-    # busy-state flip) - peer_busy() itself is TTL-cached (5 s), so this guard
-    # mainly saves the string rebuild + dict write on every unchanged step
-    if desc == _peer_refresh_sig:
-        return
-    _peer_refresh_sig = desc
-    PEER_TOOL["function"]["description"] = desc
-def peer_status_loop(app):
-    """Delayed peer status for the Peer-API line (like the model probe in
-    the header): first check after 3 s, then every 30 s; the line is green (ACCENT)
-    while a peer is online, neutral (MUTED) otherwise. Redraws only on state change.
-    The block is read from app on every iteration - /clear//new replaces it."""
-    from modules.io.api import peer_instances, OWN_ID
-    last, last_blk = None, None
-    time.sleep(3)  # first check after 3 s
-    while True:
-        try:
-            ps = [x for x in peer_instances() if x["id"] != OWN_ID]
-        except Exception:
-            ps = []
-        state = tuple(sorted(x["id"] for x in ps))
-        blk = getattr(app, "peer_blk", None)
-        if blk is not None and (state != last or blk is not last_blk):
-            # color change (peer online/offline) OR a fresh block after /clear//new
-            last, last_blk = state, blk
-            with app.lock:
-                blk.color = ACCENT if state else MUTED
-            app.dirty = True
-        time.sleep(30)
+
+
+class _PeerCfg:
+    """Read-through view of the peer config in modules/io/api.py: turn.py reads
+    cfg.PEER_MAX_HOPS / cfg.PEER_TURN_SUBAGENTS per step, tests patch the api
+    module - a plain copy would freeze startup values. __index__/__bool__ keep
+    int and flag semantics for comparisons."""
+
+    def __getattr__(self, name):
+        from modules.io import api
+        return getattr(api, name)
+
+    def __index__(self):
+        from modules.io import api
+        return operator.index(api.PEER_MAX_HOPS)
+
+    def __bool__(self):
+        from modules.io import api
+        return bool(api.PEER_TURN_SUBAGENTS)
+
+
+_PEER_CFG = _PeerCfg()
+
 # ------------------------------------------------------------------------ app
 # engine + view are mixins (necro.py stays the composition root: config, tool schemas,
 # main loop). Both read the values this file owns from self.cfg: one namespace built
@@ -384,7 +330,7 @@ from modules.core.block import Block  # re-export: "from necro import Block" sta
 APP_CFG = SimpleNamespace(
     TURN_MAX_STEPS=TURN_MAX_STEPS, SESSION_MAX_TURNS=SESSION_MAX_TURNS, TURN_TIMEOUT_S=TURN_TIMEOUT_S,
     TG_MILESTONE_EVERY=TG_MILESTONE_EVERY, REMOTE=REMOTE,
-    PEER_MAX_HOPS=PEER_MAX_HOPS, PEER_TURN_SUBAGENTS=PEER_TURN_SUBAGENTS,
+    PEER_MAX_HOPS=_PEER_CFG, PEER_TURN_SUBAGENTS=_PEER_CFG,
     peer_refresh=peer_refresh, peer_turn_tools=peer_turn_tools,
     swarm_tool_refresh=swarm_tool_refresh,
     VERSION=VERSION, BASE_URL=BASE_URL, SPINNER=SPINNER, MARK_USER=MARK_USER,
@@ -411,7 +357,7 @@ class App(KeyHandler, TurnMixin, ViewMixin):
         self.history, self._hist_i = [], 0  # ↑/↓ prompt history; _hist_i = position (len = present)
         self._queued, self._queued_text, self._queued_block = False, "", None  # queued prompt state
         self._tg_queued = None  # (text, chat_id, sender) queued while busy: runs right after this turn
-        self._spin = " "  # last drawn spinner frame; a tick without content change redraws only the header
+        self._spin = None  # last drawn spinner frame (spin, step, W, busy); a tick without content change redraws only the header
         self._last_reply = None  # dict of the last assistant message appended in a turn (peer reply lookup)
         self._last_cursor = None  # (abs row, col) of the wanted physical cursor position
         self._last_input_rows = set()  # rows holding input lines (resize cleanup)
@@ -464,10 +410,15 @@ class App(KeyHandler, TurnMixin, ViewMixin):
             self.sessions.sync(self.messages)
             try:
                 self.ctx_est = len(json.dumps(self.messages, ensure_ascii=False)) // 3
-            except Exception:
+            except Exception as e:
+                from modules.core import faultlog  # lazy: only on the error path
+                faultlog.write("ctx_est", f"context estimate failed: {type(e).__name__}: {e}")
                 self.ctx_est = 0
     # ---- blocks
     def add(self, kind, text="", color=None):
+        if kind == "error" or text.lstrip().lower().startswith("error:"):
+            from modules.core import faultlog  # lazy: only on the error path
+            faultlog.write(kind, text)
         b = Block(kind, text, color)
         with self.lock:
             self.blocks.append(b)
@@ -853,6 +804,9 @@ def main():
     if not sys.stdin.isatty():
         sys.exit("necro: stdin is not a terminal")
     app, fd = App(), sys.stdin.fileno()
+    from modules.core import faultlog  # error log: TUI errors + unhandled thread exceptions
+    faultlog.install_hooks()
+    faultlog.write("info", f"NECRO started (pid {os.getpid()}, telegram={'on' if tg_enabled else 'off'})")
     start_background(app)  # daemon threads (model probe, swarm availability)
     if REMOTE:  # peer-API + sibling discovery only in remote mode
         from modules.io.api import PeerAPI  # peer discovery + HTTP API
@@ -877,7 +831,7 @@ def main():
             # greet the whitelisted chats ONLY once per chat (persistent flag in data/):
             # crash-restarts or frequent redeploys would otherwise spam the same emblem.
             # Delete the flag file to get the greeting back on the next start.
-            greet_flag = Path(os.environ.get("NECRO_DB", str(Path(__file__).resolve().parent / "data" / "necro.db"))).parent / ".tg_greeted"
+            greet_flag = DB_PATH.parent / ".tg_greeted"  # derived from the SSOT DB path
             def _tg_greet():
                 if greet_flag.exists():
                     return  # already greeted earlier in this data dir: stay silent

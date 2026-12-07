@@ -6,6 +6,7 @@ TG_DESC_MAX = 256
 TG_COMMAND_NAME = re.compile(r"^[a-z0-9_]{1,32}$")
 TG_INBOX = "/tmp/necro-tg"  # incoming files land here (per-instance subdir with 0o700, see _inbox_dir)
 TG_RATE_MIN_GAP_S = 2.0  # min seconds between two accepted messages per chat (flood guard)
+STRANGER_Q_MAX = 100  # max pending stranger alerts (bound memory on long-running bots)
 TG_NAG_MIN_GAP_S = 10.0  # min seconds between two "too fast" notices per chat (nag guard)
 class TelegramBot:
     """Long-polling Telegram client (pi-telegram-plus-style): incoming text messages
@@ -65,6 +66,8 @@ class TelegramBot:
         frm = msg.get("from") or {}  # Bot API field is 'from' (a Python keyword, hence frm)
         sender = frm.get("username") or frm.get("first_name") or ""
         if str(chat_id) not in self.whitelist:  # empty whitelist = nobody (deny-all)
+            if len(self.stranger_q) >= STRANGER_Q_MAX:  # bound memory: drop the oldest alert
+                self.stranger_q.pop(0)
             self.stranger_q.append((chat_id, sender))
             return
         # rate limit per chat: drop messages that arrive too fast (flood guard).
@@ -363,8 +366,15 @@ class TelegramBot:
             safe = os.path.basename(name).replace("/", "_")
             dest = os.path.join(d, f"{int(time.time())}_{safe}")
             url = f"https://api.telegram.org/file/bot{self.token}/{fp}"
-            with urllib.request.urlopen(url, timeout=60) as resp, open(dest, "wb") as f:
-                f.write(resp.read())
+            try:
+                with urllib.request.urlopen(url, timeout=60) as resp, open(dest, "wb") as f:
+                    f.write(resp.read())
+            except Exception:
+                try:
+                    os.unlink(dest)  # no partial download left in TG_INBOX
+                except OSError:
+                    pass
+                return None
             return dest
         except Exception:
             return None  # network hiccup / >20 MB file: drop, do not crash the poll loop

@@ -8,10 +8,26 @@ TelegramBot started a long-poll loop that talked to the REAL api.telegram.org
 end of a full run was 9x slower than in a clean process, so the suite "hung"
 even after the last test.
 """
+
 import pytest
 
 # saved by no_telegram_poll: the real TelegramBot._loop (tests must not start it)
 ORIG_TG_LOOP = None
+
+
+@pytest.fixture(autouse=True)
+def isolated_peer_dir(tmp_path_factory, monkeypatch):
+    """A private discovery dir for the whole suite. Without it, api.PEER_DIR
+    points at /tmp/necro - the LIVE directory of running instances - and every
+    scan sees real sibling files (flaky peer-list tests). Session scope keeps
+    the dir OUT of per-test tmp_path dirs: tests that inspect their own
+    tmp_path (e.g. 'no leftover tmp files') must not see it."""
+    from modules.io import api
+    d = tmp_path_factory.mktemp("peerdir")
+    old = api.PEER_DIR
+    api.PEER_DIR = d
+    yield d
+    api.PEER_DIR = old
 
 
 @pytest.fixture(autouse=True)

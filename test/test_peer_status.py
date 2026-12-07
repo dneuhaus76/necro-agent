@@ -43,7 +43,7 @@ def _run_first_check(necro, app, blk, monkeypatch, instances):
 
     def fake_sleep(s):
         sleeps.append(s)
-        if len(sleeps) >= 2:  # startup delay + first loop delay -> stop here
+        if len(sleeps) >= 61:  # startup delay + first loop delay -> stop here
             raise StopLoop
     monkeypatch.setattr(necro.time, "sleep", fake_sleep)
 
@@ -64,8 +64,9 @@ def test_first_check_after_3s_then_30s(env, monkeypatch):
     blk = FakeBlk()
     app = FakeApp(blk)
     sleeps = _run_first_check(necro, app, blk, monkeypatch, [])
-    assert sleeps[0] == 3   # first check after 3 s (was 30 s)
-    assert sleeps[1] == 30  # then the regular 30 s loop
+    assert sleeps[0] == 3    # first check after 3 s (was 30 s)
+    assert sleeps[1] == 0.5  # loop delay is sliced for fast stop reaction
+    assert sum(s for s in sleeps[1:]) >= 29  # slices add up to ~30 s
 
 
 def test_online_peer_turns_line_green(env, monkeypatch):
@@ -118,7 +119,7 @@ def test_new_session_replaces_block(env, monkeypatch):
         sleeps.append(s)
         if len(sleeps) == 2:  # /new happens between check 1 and check 2
             app.peer_blk = new_blk
-        if len(sleeps) >= 3:
+        if len(sleeps) >= 62:  # after the first full 30 s delay (60 slices)
             raise StopLoop
     monkeypatch.setattr(necro.time, "sleep", fake_sleep)
 

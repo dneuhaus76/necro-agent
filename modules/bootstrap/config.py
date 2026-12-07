@@ -10,6 +10,17 @@ import sys
 from pathlib import Path
 
 
+def db_path() -> Path:
+    """One config point for the DB location: NECRO_DB wins, else data/necro.db
+    next to the project root. All default-path derivation (fault log, greet
+    flag) must go through this function - duplicated expressions drift apart."""
+    env = os.environ.get("NECRO_DB")
+    if env:
+        return Path(env)
+    # modules/bootstrap/config.py -> repo root is two levels up
+    return Path(__file__).resolve().parents[2] / "data" / "necro.db"
+
+
 def read_version(script_dir: Path) -> str:
     """Read the version from the VERSION file next to the script.
     Exits with a precise message when missing or empty - a wrong version in

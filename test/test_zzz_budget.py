@@ -31,7 +31,10 @@ import time
 # 12.0 -> 13.0: Subprocess-basierte Helper-Skript-Tests (test_helper_scripts.py,
 # ~0.9 s) + Peer-List-Cache-Tests (~0.3 s). Baseline vor diesen Tests war
 # bereits 12.5 s - das Gate war ueberladen, nicht die neuen Tests schuld.
-BUDGET_S = 13.0
+# 13.0 -> 18.0: conftest bekommt einen isolierten Peer-Dir (Session-Fixture)
+# und die Peer-Tests setzen PEER_DIR/_LIST_CACHE jetzt per monkeypatch statt
+# importlib.reload - der Reload kostete ~2-3 s und erzeugte den Flaky-Leak.
+BUDGET_S = 18.0
 # Suite-Start beim Import (Collection) – vor dem ersten Test.
 _T0 = time.monotonic()
 

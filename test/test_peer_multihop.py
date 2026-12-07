@@ -19,19 +19,20 @@ def test_peer_turn_tools_matrix(monkeypatch):
     when PEER_TURN_SUBAGENTS is on. (TOOLS extended with the peer/swarm tools
     that REMOTE/SWARM would register at startup.)"""
     import necro
-    monkeypatch.setattr(necro, "TOOLS", necro.TOOLS + [necro.PEER_TOOL, _fake_tool("delegate"), _fake_tool("consult")])
+    from modules.io import api
+    monkeypatch.setattr(api, "TOOLS", necro.TOOLS + [necro.PEER_TOOL, _fake_tool("delegate"), _fake_tool("consult")])
 
     def names(hops):
         return {t["function"]["name"] for t in necro.peer_turn_tools(hops)}
 
-    monkeypatch.setattr(necro, "PEER_MAX_HOPS", 2)
-    monkeypatch.setattr(necro, "PEER_TURN_SUBAGENTS", True)
+    monkeypatch.setattr(api, "PEER_MAX_HOPS", 2)
+    monkeypatch.setattr(api, "PEER_TURN_SUBAGENTS", True)
     assert "peer" in names(1) and "delegate" in names(1) and "consult" in names(1)  # hop 1: full set
     assert "peer" not in names(2) and "delegate" in names(2)  # hop 2: limit reached, delegate stays
-    monkeypatch.setattr(necro, "PEER_TURN_SUBAGENTS", False)
+    monkeypatch.setattr(api, "PEER_TURN_SUBAGENTS", False)
     assert "peer" in names(1) and "delegate" not in names(1)  # delegate off
     assert "consult" in names(1)  # consult always: bounded, no tools, cheap
-    monkeypatch.setattr(necro, "PEER_MAX_HOPS", 1)
+    monkeypatch.setattr(api, "PEER_MAX_HOPS", 1)
     assert "peer" not in names(1)  # limit 1 = old behaviour (no multi-hop)
 
 
@@ -39,8 +40,9 @@ def test_peer_turn_delegate_default_off(monkeypatch):
     """default: a peer turn gets no delegate (no third server while the caller
     blocks), but consult stays available."""
     import necro
+    from modules.io import api
     monkeypatch.undo()  # the module value as shipped, not a test override
-    monkeypatch.setattr(necro, "TOOLS", necro.TOOLS + [necro.PEER_TOOL, _fake_tool("delegate"), _fake_tool("consult")])
+    monkeypatch.setattr(api, "TOOLS", necro.TOOLS + [necro.PEER_TOOL, _fake_tool("delegate"), _fake_tool("consult")])
     names = {t["function"]["name"] for t in necro.peer_turn_tools(1)}
     assert "delegate" not in names and "consult" in names
 
@@ -54,6 +56,7 @@ def test_peer_refresh_shows_busy_status(monkeypatch):
     monkeypatch.setattr(api, "peer_instances", lambda: inst)
     monkeypatch.setattr(api, "OWN_ID", "self")
     monkeypatch.setattr(api, "peer_busy", lambda p: {"a1": True, "b2": False}[p["id"]])
+    from modules.io import api as _api; _api._peer_refresh_at = 0.0; _api._peer_refresh_sig = None  # bypass both guards: this test needs a fresh scan and rebuild
     necro.peer_refresh()
     desc = necro.PEER_TOOL["function"]["description"]
     assert "a1" in desc and "busy" in desc
