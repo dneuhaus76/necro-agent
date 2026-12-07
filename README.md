@@ -131,6 +131,9 @@ That is it. You are in a working agent session. Type a prompt, press Enter.
 `necro.cfg` is **optional**. Environment variables always take precedence. If you do
 not provide either, NECRO will prompt you at startup.
 
+Search order (first file wins): `NECRO_CFG` env (exact path) > `./necro.cfg` (cwd) >
+script dir > `~/.config/necro/necro.cfg` (XDG config dir) > `~/necro.cfg` (legacy).
+
 Minimal `necro.cfg`:
 
 ```json

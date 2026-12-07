@@ -27,13 +27,18 @@ def token_for(base, auth):
         if k in (base, u.hostname, host) and isinstance(v, str):
             return v
     return None
-def open_conn(base, body, conns=None, timeout=None, token=None):
+def open_conn(base, body, conns=None, timeout=None, token=None, stop=None):
     """POST /chat/completions and return (conn, response). On error the connection
     is closed and dropped from conns; the exception propagates to the caller.
     timeout = per-socket-operation timeout in s, REQUIRED: cfg 'step_timeout_s' /
     NECRO_STEP_TIMEOUT_S owns the value. A default here would be a second copy of
     that config value and drift from it.
-    token = optional access token sent as 'Authorization: Bearer <token>'."""
+    token = optional access token sent as 'Authorization: Bearer <token>'.
+    stop = abort event (optional). abort() shuts down only the conns it sees in
+    its scan; a conn appended AFTER that scan would never be shut down and its
+    blocked read would run to the timeout. The check right after append closes
+    that race: abort() sets stop before it scans, so a late append is either
+    caught by the scan or by this check - never missed."""
     if not timeout or timeout <= 0:
         raise ValueError(f"open_conn: timeout must be > 0 s, got {timeout!r}")
     u = urlparse(base)
@@ -41,6 +46,16 @@ def open_conn(base, body, conns=None, timeout=None, token=None):
     conn = cls(u.hostname, u.port, timeout=timeout)
     if conns is not None:
         conns.append(conn)  # tracked so abort() can close it
+        if stop is not None and stop.is_set():
+            try:
+                conns.remove(conn)
+            except ValueError:
+                pass
+            try:
+                conn.close()
+            except Exception:
+                pass
+            raise RuntimeError("aborted")
     headers = {"Content-Type": "application/json"}
     if token:
         headers["Authorization"] = f"Bearer {token}"

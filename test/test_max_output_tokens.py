@@ -15,7 +15,7 @@ def make_agent(reasoning, cap):
                max_output_tokens=cap)
     ag.captured = {}
 
-    def fake_open(base, body, conns, timeout=None, token=None):
+    def fake_open(base, body, conns, timeout=None, token=None, stop=None):
         ag.captured.update(body)
         raise RuntimeError("stop")  # only the body matters
 

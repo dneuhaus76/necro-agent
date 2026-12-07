@@ -12,7 +12,7 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 
-from modules.core import inference
+from modules.core import inference, supervisor
 from modules.io import tools
 from modules.io.swarm import find as swarm_find, workers as swarm_workers, port_open
 from modules.core import helpers as _helpers  # lazy self-read: tests patch agent_mod.RETRY_*
@@ -118,7 +118,8 @@ class Agent:
             body.setdefault("max_tokens", self.max_output_tokens)
         body["model"] = model or app.model
         token = inference.token_for(b, self.auth)  # optional per-server access token
-        return inference.open_conn(b, body, app.conns, timeout=self.step_timeout, token=token)
+        return inference.open_conn(b, body, app.conns, timeout=self.step_timeout,
+                                   token=token, stop=app.stop)
 
     def done(self, conn):
         """Close a finished connection and drop it from the abort list."""
@@ -523,7 +524,9 @@ class Agent:
         return "\n".join(hits) or "no matches in past sessions"
 
     def _tool_grep(self, a, blk):
-        return tools.run_grep(a["pattern"], a.get("path") or ".", self.app.stop)
+        return tools.run_grep(a["pattern"], a.get("path") or ".", self.app.stop,
+                              ignore_case=bool(a.get("ignore_case")),
+                              context=int(a.get("context") or 0))
 
     def _swarm_offline_err(self, ag, why):
         """pre-flight: the agent is offline - fail fast instead of burning a
@@ -757,8 +760,7 @@ class Agent:
             # Daemon thread: a failed release retries up to ~7 s and must not
             # block the tool result (the answer is already out).
             if parent and is_runner:
-                threading.Thread(target=peer_claim, args=(parent, p["id"], "release"),
-                                 daemon=True).start()
+                supervisor.submit(peer_claim, "peer-release", parent, p["id"], "release")
             self._collab_intent_release(a["task"])
 
     def _tool_look(self, a, blk):
@@ -856,9 +858,23 @@ class Agent:
         """One-line preview of a tool call for the tool block head."""
         try:
             a = json.loads(c["args"] or "{}")
-            return a.get("command") or a.get("path") or a.get("query") or ""
         except ValueError:
             return "?"
+        if not isinstance(a, dict):
+            return "?"
+        if c.get("name") == "read_file":
+            # the range belongs in the head: several targeted reads of one file
+            # must stay distinguishable (pi style 'path:28-47')
+            path = a.get("path") or ""
+            try:
+                off = max(1, int(a.get("offset") or 1))
+                lim = max(0, int(a.get("limit") or 0))
+            except (ValueError, TypeError):
+                return path
+            if off > 1 or lim:
+                path += f":{off}" + (f"-{off + lim - 1}" if lim else "")
+            return path
+        return a.get("command") or a.get("path") or a.get("query") or ""
 
     def _run_one(self, c, blk=None):
         """Execute one tool call: tool block, live streaming (bash), truncation.

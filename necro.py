@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """NECRO - minimal terminal agent harness (Python 3 stdlib only, Debian 13)."""
-import codecs, functools, json, operator, os, select, signal, socket
+import codecs, functools, json, operator, os, re, select, signal, socket
 import sys, termios, threading, time, tty
 from pathlib import Path
 from types import SimpleNamespace
@@ -26,6 +26,7 @@ def _flag(env, cfg_key, default):
 # config validation - warn at startup: a typo in 'base_url' silently falls back
 # to the default, and the wrong server is hard to debug
 from modules.core.config import validate as cfg_validate  # noqa: E402
+from modules.core import supervisor  # named, tracked background threads (one point)
 for _issue in cfg_validate(CFG):
     print(f"necro: config: {_issue}", file=sys.stderr)
 
@@ -84,7 +85,7 @@ HELP_TUI = (
     "Keys:\n"
     "  ^t thinking · ^o tools · ^x edits\n"
     "  ↑/↓ history · PgUp/PgDn scroll · Alt+Enter newline\n"
-    "  TAB complete (/commands) · Esc abort / close menu · ^c clear (idle) / abort (busy)\n"
+    "  TAB complete (/commands, files) · @ pick a skill · Esc abort / close menu · ^c clear (idle) / abort (busy)\n"
     "Commands:\n"
     "  /help            - this reference\n"
     "  /model [name]    - model details / switch model\n"
@@ -107,7 +108,7 @@ SWARM = swarm_resolve(CFG, os.environ.get("NECRO_SWARM"), REMOTE_CFG, BASE_URL, 
 # RULES = behavioural rules shared by the main prompt and every worker prompt (SSOT);
 # skills_hint = the skills index line. Both belong in the MAIN prompt too - a hint
 # only the worker gets is a dead feature for a project without NECRO.md.
-from modules.ui.subagent import RULES, skills_hint
+from modules.ui.subagent import RULES, skill_index, skills_hint
 # central palette - apply cfg 'colors' overrides at startup (rebuilds the SGR constants),
 # then bind the color names (imported AFTER set_palette so they reflect the overrides).
 from modules.core import palette as _palette
@@ -178,9 +179,9 @@ def _swarm_check(app):
 def start_background(app):
     """Daemon threads (model probe, swarm availability) - started in main(),
     not at import time, so importing necro has no side effects."""
-    threading.Thread(target=_resolve_model_info, args=(app,), daemon=True).start()
+    supervisor.submit(_resolve_model_info, "model-probe", app)
     if SWARM:
-        threading.Thread(target=_swarm_check, args=(app,), daemon=True).start()
+        supervisor.submit(_swarm_check, "swarm-check", app)
 SPINNER = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
 CURSOR_UNDERLINE = b"\x1b[4 q"  # DECSCUSR steady underline '_' (non-blinking) instead of the default block
 CURSOR_DEFAULT = b"\x1b[0 q"  # restore the terminal's default cursor shape on exit
@@ -222,7 +223,7 @@ def system_prompt():
             f"Tools: {names}. Prefer these over guessing paths. "
             f"If you need the exact time, run `date +%F`.")
 from modules.io.tools import (BASH_TIMEOUT, TOOL_OUT_CAP, GREP_MAX_COUNT,  # SSOT: bash timeout, output cap, grep match cap
-                              LOOK_MAX_BYTES)  # SSOT: look size limit (tool description)
+                              LOOK_MAX_BYTES, EDIT_MAX_BYTES)  # SSOT: look size limit, edit cap (tool descriptions)
 def tool(name, desc, opt=(), types=None, **props):
     types = types or {}
     return {"type": "function", "function": {"name": name, "description": desc, "parameters": {
@@ -235,22 +236,28 @@ from modules.io.api import (PEER_TOOL, peer_refresh, peer_status_loop,  # noqa: 
 TOOLS = [
     tool("bash", f"Shell ({BASH_TIMEOUT}s timeout, cap {TOOL_OUT_CAP}). stderr→stdout. cwd per call.",
                  command="Shell command"),
-    tool("read_file", "Read a text file, optionally a line range.", opt=("offset", "limit"),
+    tool("read_file", "Read a text file, optionally a line range. Targeted read: "
+                     "'path:28-47' or 'path:28' in the path.", opt=("offset", "limit"),
          types={"offset": "integer", "limit": "integer"},
-         path="Path", offset="First line (1-based)", limit="Max lines"),
+         path="Path (may end in ':START' or ':START-END')",
+         offset="First line (1-based)", limit="Max lines"),
     tool("write_file", "Write (overwrite) a file, creating parent dirs.",
          path="Path", content="Full content"),
-    tool("edit_file", "Replace exactly one occurrence of old with new.",
+    tool("edit_file", f"Replace exactly one occurrence of old with new. old must be small and "
+                      f"unique (files up to {EDIT_MAX_BYTES // (1024 * 1024)} MB).",
          path="Path", old="Text to replace", new="Replacement"),
     tool("grep", f"Regex search (ripgrep); 'file:line: text' (dir) / 'line: text' (file), "
                  f"max {GREP_MAX_COUNT}/file. Cheaper than read_file.",
-         opt=("path",), pattern="Regex pattern", path="File or directory (default: cwd)"),
+         opt=("path", "ignore_case", "context"),
+         types={"ignore_case": "boolean", "context": "integer"},
+         pattern="Regex pattern", path="File or directory (default: cwd)",
+         ignore_case="Match regardless of case", context="Context lines around each match (max 10)"),
     tool("recall", "Keyword search over PAST sessions (7 days, FTS5 bm25). "
                    "Use for 'what was done last week?'. Returns '[ts] role: text' hits. Not for file search - use grep.",
          query="Keywords or short phrase to search for"),
-    tool("look", f"Load an image into model context (JPEG/PNG/WebP, max "
+    tool("look", f"Load an image into model context (JPEG/PNG/WebP/GIF, max "
                  f"{LOOK_MAX_BYTES // (1024 * 1024)} MB). One request, then replaced by a placeholder. "
-                 "Not for GIF/BMP.",
+                 "Not for BMP.",
          path="Image file path"),
 ]
 # delegate/consult descriptions end with the agent list; the list is rebuilt on
@@ -345,6 +352,7 @@ class App(KeyHandler, TurnMixin, ViewMixin):
         self.blocks, self.lock = [], threading.RLock()
         self.messages = [{"role": "system", "content": system_prompt()}]
         self.buf, self.cur, self.rx, self.rx_time = "", 0, "", 0.0
+        self.pastes, self._paste_n = {}, 0  # paste blocks: marker text -> full content (pi style)
         self.scroll, self.last_tot = 0, 0
         # cfg 'show_thinking'/'show_tools'/'show_edits' set the startup default for the ^t/^o/^x toggles
         self.think = bool(CFG.get("show_thinking", True))
@@ -354,6 +362,7 @@ class App(KeyHandler, TurnMixin, ViewMixin):
         self.tab_hint, self._tab_cands, self._tab_i = "", None, 0  # TAB completion state
         self._tab_cycle = None  # active cycle list (survives the inserted exact match)
         self.menu, self.menu_sel = None, 0  # horizontal popup menu (TAB candidates)
+        self._skills = skill_index()  # '@' menu candidates + '@name' expansion paths (static per install)
         self.history, self._hist_i = [], 0  # ↑/↓ prompt history; _hist_i = position (len = present)
         self._queued, self._queued_text, self._queued_block = False, "", None  # queued prompt state
         self._tg_queued = None  # (text, chat_id, sender) queued while busy: runs right after this turn
@@ -503,7 +512,7 @@ class App(KeyHandler, TurnMixin, ViewMixin):
                 self.add("info", result)
             else:
                 self.tg.send(chat_id, result)
-        threading.Thread(target=work, daemon=True).start()
+        supervisor.submit(work, "compact")
 
     def tg_menu_update(self):
         """Push the command menu to Telegram (setMyCommands)."""
@@ -530,7 +539,7 @@ class App(KeyHandler, TurnMixin, ViewMixin):
         self.model = arg
         self.set_ctx(self.ctx_raw)  # cfg cap applies before the probe answers
         self.model_info = probe.default_info(self.ctx)  # reset to empty (all keys) until the re-probe lands
-        threading.Thread(target=_resolve_model_info, args=(self,), daemon=True).start()  # re-probe the new model
+        supervisor.submit(_resolve_model_info, "model-probe", self)  # re-probe the new model
         if self.peer is not None:  # keep the published model in the discovery file current
             try:
                 self.peer.announce(model=arg)
@@ -549,7 +558,7 @@ class App(KeyHandler, TurnMixin, ViewMixin):
         self.stop.clear()
         for cid in self._tg_mirror_chats(chat_id):  # busy notice -> own chat + mirror (if tg active)
             self.tg.send(cid, "🕸 busy")
-        threading.Thread(target=self.turn, args=() if chat_id is None else (chat_id,), daemon=True).start()
+        supervisor.submit(self.turn, "turn", *(() if chat_id is None else (chat_id,)))
     @staticmethod
     def _is_turn_text(t):
         """Does this text start a turn (increment self.turns)? Mirrors the command
@@ -569,6 +578,7 @@ class App(KeyHandler, TurnMixin, ViewMixin):
         """New session: reset blocks + context (shared by TUI /clear, TG /new, Ctrl-C)."""
         with self.lock:
             self.blocks.clear()
+        self.pastes.clear()  # markers die with the session; a stale marker must never expand
         self.messages, self.scroll, self.ctx_used, self.turns = self.messages[:1], 0, 0, 0
         if self.messages:  # refresh the session facts (date may have rolled over)
             self.messages[0] = {"role": "system", "content": system_prompt()}
@@ -582,11 +592,16 @@ class App(KeyHandler, TurnMixin, ViewMixin):
         # t: explicit text (queued prompt after a turn) - the input line was
         # already cleared at queue time, so buf is only the source for typed text
         if t is None:
-            t = self.buf.strip()
+            t = self.expand_pastes(self.buf.strip())
         if not t:
             if self.busy and self._queued:  # Enter on empty input cancels the queued prompt
                 self.cancel_queued()
             return
+        if getattr(self, "_skills", None) and "@" in t:  # '@skill' -> load instruction (tests build App without __init__)
+            paths = {n: p for n, p, _ in self._skills}
+            t = re.sub(r"@([A-Za-z0-9_-]+)",
+                        lambda m: f"@{m.group(1)} (skill: read_file {paths[m.group(1)]} first)"
+                        if m.group(1) in paths else m.group(0), t)
         if t == "/quit":  # quit also mid-turn: an explicit quit intent must not wait for a tool call
             if self.busy:
                 self.abort()
@@ -781,7 +796,7 @@ def startup_info(app):
         # /clear//new and would otherwise spawn a new endless 30 s thread each time
         if not getattr(app, "_peer_status_started", False):
             app._peer_status_started = True
-            threading.Thread(target=peer_status_loop, args=(app,), daemon=True).start()
+            supervisor.submit(peer_status_loop, "peer-status", app)
     if app.tg is not None:
         app.add("info", "Telegram: active (long polling, api.telegram.org)", color=TELEGRAM)  # necro_telegram
 def poll_timeout(app):
@@ -845,7 +860,7 @@ def main():
                     greet_flag.touch()  # mark as greeted (best effort: never block startup)
                 except OSError:
                     pass
-            threading.Thread(target=_tg_greet, daemon=True).start()
+            supervisor.submit(_tg_greet, "tg-greet")
     startup_info(app)  # main info (emblem + status lines); /clear shows the same
     old, dec = termios.tcgetattr(fd), codecs.getincrementaldecoder("utf-8")("replace")
     signal.signal(signal.SIGWINCH, lambda *_: setattr(app, "dirty", True))

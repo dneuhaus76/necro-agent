@@ -5,6 +5,7 @@ of it must become an error STRING (one tool result) and never an exception that
 escapes and aborts the turn. Before the guard in Agent.run_tool a call like
 {"name": "grep"} raised KeyError('args') straight through turn().
 """
+import json
 import threading
 from pathlib import Path
 
@@ -34,6 +35,16 @@ class _App:
 @pytest.fixture
 def ag():
     return agent_mod.Agent(_App(), "http://127.0.0.1:9/v1", 5, [], [], [], {}, "", "")
+
+def test_brief_shows_read_range():
+    """Several targeted reads of one file must stay distinguishable in the UI:
+    the head carries the range, pi style 'path:28-47'."""
+    b = agent_mod.Agent._brief
+    call = lambda args: {"name": "read_file", "args": json.dumps(args)}  # noqa: E731
+    assert b(call({"path": "/x.py", "offset": 28, "limit": 20})) == "/x.py:28-47"
+    assert b(call({"path": "/x.py", "offset": 90})) == "/x.py:90"
+    assert b(call({"path": "/x.py"})) == "/x.py"  # full read: no suffix noise
+    assert b(call({"path": "/x.py", "offset": "abc"})) == "/x.py"  # bad value: head stays clean
 
 def test_missing_name_is_an_error_string(ag):
     assert ag.run_tool({"args": "{}"}).startswith("error: malformed tool call")
@@ -103,6 +114,9 @@ class _NoFullRead:
         self.sizes.append(size)
         return self._fh.read(size)
 
+    def seek(self, *a):  # repositioning is not a read - allowed (binary sniff)
+        return self._fh.seek(*a)
+
     def __enter__(self):
         return self
 
@@ -138,7 +152,9 @@ def test_fast_path_reads_bounded(tmp_path, monkeypatch):
     calls = []
     _spy_open(monkeypatch, tmp_path, calls)
     tools.read_file(str(f))
-    assert calls and calls[0].sizes == [tools.CONTENT_CAP]
+    # reads stay bounded: an 8 KB binary sniff + at most CONTENT_CAP for the body
+    assert calls and all(0 < s <= tools.CONTENT_CAP for s in calls[0].sizes)
+    assert calls[0].sizes[-1] == tools.CONTENT_CAP
 
 def test_limit_is_capped_by_the_char_budget(tmp_path):
     f = tmp_path / "big.log"
@@ -146,6 +162,50 @@ def test_limit_is_capped_by_the_char_budget(tmp_path):
     out = tools.read_file(str(f), limit=10 ** 9)  # a limit the model may well invent
     assert len(out) <= tools.CONTENT_CAP + 100
     assert "more follows" in out.splitlines()[0]
+
+def test_read_file_rejects_binary(tmp_path):
+    """A NUL byte in the first 8 KB means binary: the model must get a clear error,
+    not replacement-char garbage that burns context."""
+    f = tmp_path / "blob.bin"
+    f.write_bytes(b"\x00\x01\x02\xff" * 100)
+    out = tools.read_file(str(f))
+    assert out.startswith("error:") and "binary" in out
+
+def test_grep_ignore_case_and_context(tmp_path):
+    f = tmp_path / "t.txt"
+    f.write_text("head\nneedle here\ntail\n")
+    assert tools.run_grep("NEEDLE", str(f)) == "no matches (exit 1)"  # case-sensitive default
+    out = tools.run_grep("needle", str(f), ignore_case=True)
+    assert "needle here" in out
+    out = tools.run_grep("needle", str(f), context=1)
+    assert "head" in out and "tail" in out  # -C 1 shows the neighbours
+
+def test_grep_context_is_capped(tmp_path):
+    f = tmp_path / "t.txt"
+    f.write_text("\n".join(f"line {i}" for i in range(50)) + "\nneedle\n")
+    out = tools.run_grep("needle", str(f), context=10 ** 6)  # invented huge value
+    assert "[timeout" not in out and "needle" in out  # capped, no hang
+
+def test_pi_style_range_suffix_in_path(tmp_path):
+    """'path:28-47' / 'path:28' select a line range without offset/limit args."""
+    f = tmp_path / "small.txt"
+    f.write_text("a\nb\nc\nd\ne\n")
+    assert tools.read_file(f"{f}:2-3") == "[lines 2-3+, more follows]\nb\nc"
+    assert tools.read_file(f"{f}:4") == "[lines 4-5]\nd\ne"
+    # reversed range: clamp to one line instead of an error
+    assert tools.read_file(f"{f}:5-2") == "[lines 5-5]\ne"
+
+def test_range_suffix_falls_back_when_no_such_file(tmp_path):
+    """A real filename ending in ':<digits>' must not be eaten as a range."""
+    f = tmp_path / "data:2"
+    f.write_text("whole file\n")
+    assert tools.read_file(str(f)) == "whole file\n"
+
+def test_explicit_offset_wins_over_suffix(tmp_path):
+    f = tmp_path / "small.txt"
+    f.write_text("a\nb\nc\n")
+    out = tools.read_file(f"{f}:2-3", offset=1, limit=1)
+    assert out.startswith("[lines 1-") and "a" in out  # args take precedence
 
 def test_offset_beyond_eof_is_a_precise_error(tmp_path):
     f = tmp_path / "small.txt"

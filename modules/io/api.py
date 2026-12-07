@@ -6,6 +6,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from modules.io import tools
+from modules.core import supervisor
 # own subdir so the host only needs to mount /tmp/necro (not all of /tmp)
 PEER_DIR = Path(os.environ.get("NECRO_PEER_DIR", "/tmp/necro"))
 PEER_DIR.mkdir(parents=True, exist_ok=True)
@@ -441,13 +442,12 @@ class PeerAPI:
         # here instead of getting a 409 the sender would have to retry itself
         app._peer_queue = queue.Queue()
         _LIVE.add(self)
-        threading.Thread(target=self._peer_worker, daemon=True).start()
+        supervisor.submit(self._peer_worker, "peer-worker")
         self.path = PEER_DIR / f"necro-{self.id}.json"
         self.announce()
         # 0.05 s poll: a shutdown() (test teardown, /quit) must not wait the 0.5 s
         # serve_forever default - the accept loop is otherwise idle either way
-        threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.05},
-                         daemon=True).start()
+        supervisor.submit(srv.serve_forever, "peer-http", poll_interval=0.05)
     def announce(self, model=None, url=""):
         """(Re)write the discovery file. model/url are optional in the FILE (older
         instances lack them, readers must tolerate that); announce(model=...) refreshes

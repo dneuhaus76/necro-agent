@@ -234,11 +234,20 @@ def table_lines(rows, width, base):
     if total > width:  # shrink columns to fit the terminal
         budget = max(width - 2 * (ncol - 1), ncol)
         widths = [max(1, int(w * budget / max(total - 2 * (ncol - 1), 1))) for w in widths]
+    # a column of numbers reads better right-aligned (units line up)
+    num = re.compile(r"[+-]?[\d.,]+%?$")
+    num_cols = {c for c in range(ncol)
+                if any(plain(r[c]) for r in body)
+                and all(num.fullmatch(plain(r[c])) for r in body if plain(r[c]))}
     def fmt(r, style):
         segs = []
         for c in range(ncol):
             cell = cut_segs(inline(r[c], style), widths[c])
-            segs += cell + [(" " * (widths[c] - sw("".join(t for t, _ in cell))), style)]
+            pad = " " * (widths[c] - sw("".join(t for t, _ in cell)))
+            if c in num_cols:
+                segs += [(pad, style)] + cell  # right-aligned: pad before the text
+            else:
+                segs += cell + [(pad, style)]
             if c < ncol - 1:
                 segs.append(("  ", style))
         while segs:  # trailing padding must not reach the screen (visual diff noise)
@@ -270,9 +279,10 @@ def md_lines(text, width, base):
         elif (m := re.match(r"\s{0,3}(#{1,6})\s+(.*)", ln)):
             # no emoji marker: a diamond in front of a headline reads like a list
             # bullet. The level lives in the style (h1 bold+underlined, deeper bold),
-            # the accent in the user's chocolate color instead of the block grey.
+            # the color in ACCENT (palette role 'accent' = header title), not the
+            # block grey and not USER - chocolate stays reserved for user text.
             for seg in wrap_segs(inline(m[2], "bu" if len(m[1]) == 1 else "b"), width):
-                out.append(emit(seg, USER))  # accent, not the block grey (see comment above)
+                out.append(emit(seg, ACCENT))
         elif re.fullmatch(r"\s*([-*_])\1{2,}\s*", ln):
             out.append(emit([("─" * width, "")], MUTED))
         elif (m := re.match(r"(\s*)([-*+]|\d+[.)])\s+(.*)", ln)):

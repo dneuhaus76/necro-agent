@@ -37,8 +37,34 @@ class KeyHandler:
             self.show_edits = not self.show_edits
         elif c == "\x09":
             self.tab_complete()
+        elif c == "@":
+            self.ins("@")  # ins() closes the popup, so reopen it with all skills
+            names = [n for n, _, _ in getattr(self, "_skills", [])]
+            self.menu, self.menu_sel = (names, 0) if names else (None, 0)
         elif c >= " ":
+            had_menu = self.menu is not None
             self.ins(c)
+            if had_menu and (m := re.search(r"@([A-Za-z0-9_-]*)$", self.buf[:self.cur])):
+                # '@' menu open: keep the candidate list in sync with the typed word
+                names = [n for n, _, _ in getattr(self, "_skills", []) if n.startswith(m.group(1))]
+                self.menu, self.menu_sel = (names or ["(no matches)"]), 0
+    def paste(self, text):
+        """Bracketed paste: a single line goes in as typed text; a multi-line block
+        becomes a marker '[paste #N +X lines]' (pi style) so the prompt line stays
+        readable. submit() expands the marker back to the full block via
+        expand_pastes()."""
+        if "\n" not in text:
+            self.ins(text)
+            return
+        self._paste_n += 1
+        self.pastes[self._paste_n] = text
+        lines = text.count("\n") + 1
+        self.ins(f"[paste #{self._paste_n} +{lines} lines]")
+    def expand_pastes(self, t):
+        """Replace '[paste #N ...]' markers with the stored block text. A marker
+        with no stored content stays literal (typed or copied marker text)."""
+        return re.sub(r"\[paste #(\d+)( \+\d+ lines)?\]",
+                      lambda m: self.pastes.get(int(m[1]), m[0]), t)
     def _tab_apply(self, cands, typed_dir, name, start, cur, b, single_extra=""):
         """Shared TAB cycle logic (commands and files): no-match popup, single-candidate
         insert (+ single_extra), longest common prefix, then cycling."""
@@ -88,6 +114,11 @@ class KeyHandler:
         if word.startswith("/") and word.count("/") == 1:  # internal command
             cmds = ("/help", "/status", "/quit", "/clear", "/new", "/model", "/cd", "/review", "/test", "/plan")
             self._tab_apply([c for c in cmds if c.startswith(word)], "", word, start, cur, b, single_extra=" ")
+            return
+        if word.startswith("@"):  # skill pick: TAB cycles/inserts, submit expands '@name'
+            names = [n for n, _, _ in getattr(self, "_skills", [])]
+            self._tab_apply([n for n in names if n.startswith(word[1:])], "", word, start, cur, b,
+                            single_extra=" ")
             return
         d, name = os.path.split(word)
         d = d or "."
@@ -170,7 +201,7 @@ class KeyHandler:
                 e = r.find("\x1b[201~")
                 if e < 0:
                     return
-                self.ins(r[6:e].replace("\r\n", "\n").replace("\r", "\n").replace("\t", "    "))
+                self.paste(r[6:e].replace("\r\n", "\n").replace("\r", "\n").replace("\t", "    "))
                 self.rx = r[e + 6:]
             elif r.startswith("\x1b[<"):  # SGR mouse report (1006): <b;x;yM/m
                 m = re.match(r"\x1b\[<(\d+);(\d+);(\d+)([Mm])", r)

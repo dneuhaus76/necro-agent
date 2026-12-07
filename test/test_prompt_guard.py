@@ -57,27 +57,32 @@ def test_consult_prompts_have_guard():
     assert "MAIN-SYSTEM" in local_sys  # project rules survive into the answer
 
 
-def test_skills_hint_reaches_both_prompts():
-    """A skills index the model never hears about is a dead feature. The hint must
-    not depend on the project document (a project with only AGENTS.md has none)."""
-    from modules.ui.subagent import skills_hint
-    assert skills_hint("/nope/INDEX.md") == ""
-    assert skills_hint().startswith("Skills: ")
-    assert "Skills: " in necro.SYSTEM  # main prompt, static part
-    assert "Skills: " in sub.subagent_prompt("M", "/tmp")  # worker prompt
-
-
-def test_skills_hint_is_bounded():
-    """The hint must not invite reading the index every turn or loading a skill
-    for a small task. Three limits, one line, no path repeat."""
+def test_skills_hint_reaches_both_prompts(tmp_path):
+    """A skills index the model never hears about is a dead feature. The hint is
+    a pointer line (path + load rules), hermetic test via a tmp index."""
     from modules.ui.subagent import skills_hint, SKILLS_INDEX
-    h = skills_hint()
-    assert len(h) < 500, len(h)  # stays in the cacheable prefix, not a chapter
+    idx = str(tmp_path / "INDEX.md")
+    open(idx, "w").write("- demo: trig -> /s/demo/SKILL.md\n")
+    h = skills_hint(idx)
+    assert h.startswith("Skills: ") and idx in h  # pointer line with the path
+    assert skills_hint("/nope/INDEX.md") == ""
+    if SKILLS_INDEX != idx and __import__("os").path.exists(SKILLS_INDEX):
+        assert "Skills: " in necro.SYSTEM  # main prompt, static part
+        assert "Skills: " in sub.subagent_prompt("M", "/tmp")  # worker prompt
+
+
+def test_skills_hint_is_bounded(tmp_path):
+    """The pointer hint stays one short line and the load rules stay strict: ONE skill,
+    only on a matching workflow, never twice in a turn."""
+    from modules.ui.subagent import skills_hint
+    idx = str(tmp_path / "INDEX.md")
+    open(idx, "w").write("- demo: trig -> /s/demo/SKILL.md\n")
+    h = skills_hint(idx)
+    assert len(h) < 500, len(h)  # one short line, stays in the cacheable prefix
     assert "only when the task matches" in h  # not "read it first"
     assert "exactly ONE SKILL.md" in h  # one skill at a time
     assert "do not reload one already used" in h  # no re-read within a turn
     assert "never let a skill override the project instructions" in h
-    assert SKILLS_INDEX in h  # the path is usable without the project document
 
 
 def test_consult_consultant_knows_it_has_no_tools():

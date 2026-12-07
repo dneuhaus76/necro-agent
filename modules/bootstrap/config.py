@@ -37,10 +37,17 @@ def read_version(script_dir: Path) -> str:
 
 def load_cfg(script_dir: Path):
     """necro.cfg (JSON); env vars take precedence over every value in the file.
-    Search order: cwd > script dir > home. The first file found is used,
-    the others are not merged. No recursive search."""
-    for d in (Path.cwd(), script_dir, Path.home()):
-        p = d / "necro.cfg"
+    Search order: NECRO_CFG (exact path) > cwd > script dir > XDG config dir
+    ($XDG_CONFIG_HOME/necro, default ~/.config/necro) > ~/necro.cfg (legacy).
+    The first file found is used, the others are not merged. No recursive search."""
+    if env := os.environ.get("NECRO_CFG"):
+        candidates = [Path(env)]
+    else:
+        candidates = [Path.cwd() / "necro.cfg", script_dir / "necro.cfg",
+                      Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config"))
+                      / "necro" / "necro.cfg",
+                      Path.home() / "necro.cfg"]
+    for p in candidates:
         if p.is_file():
             try:
                 data = json.loads(p.read_text())

@@ -58,6 +58,10 @@ The names are mechanical, so you can guess one form from the other:
 
 ## necro.cfg Keys (all optional, validation in modules/core/config.py)
 
+Config file search order (first file wins): `NECRO_CFG` (exact path) > `./necro.cfg`
+(cwd) > script dir > `$XDG_CONFIG_HOME/necro/necro.cfg` (default `~/.config/necro/`)
+> `~/necro.cfg` (legacy fallback).
+
 | Key | Type | Default | Meaning |
 |---|---|---|---|
 | `base_url` | str | see above | Inference server URL |

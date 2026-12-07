@@ -223,7 +223,7 @@ def test_agent_provider_follows_the_endpoint(monkeypatch):
         def close(self):
             pass
 
-    def fake_open_conn(base, body, conns=None, timeout=None, token=None):
+    def fake_open_conn(base, body, conns=None, timeout=None, token=None, stop=None):
         sent.append((base, body))
         return Conn(), None
 

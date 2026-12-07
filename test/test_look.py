@@ -50,10 +50,17 @@ def test_look_webp(tmp_path):
     assert base64.b64decode(b64) == WEBP
 
 
-def test_look_gif_rejected(tmp_path):
+def test_look_gif(tmp_path):
     p = _write(tmp_path, "a.gif", GIF)
     text, b64, mime = tools.run_look(p)
-    assert text.startswith("error: look:") and "not JPEG, PNG or WebP" in text
+    assert mime == "image/gif"
+    assert "(gif, " in text
+    assert base64.b64decode(b64) == GIF
+
+def test_look_bmp_rejected(tmp_path):
+    p = _write(tmp_path, "a.bmp", b"BM" + b"\x00" * 60)
+    text, b64, mime = tools.run_look(p)
+    assert text.startswith("error: look:") and "not JPEG, PNG, WebP or GIF" in text
     assert b64 is None and mime is None
 
 

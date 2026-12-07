@@ -1,5 +1,6 @@
 """Telegram client for NECRO (long polling, stdlib only)."""
 import hashlib, http.client, json, mimetypes, os, re, tempfile, threading, time, urllib.request
+from modules.core import supervisor
 # Bot API limits for setMyCommands (name and description); one violated entry
 # rejects the whole request, so the values are clipped instead of sent raw
 TG_DESC_MAX = 256
@@ -22,16 +23,27 @@ class TelegramBot:
         self.whitelist, self.stranger_q = list(whitelist), []
         self._last_msg_at = {}  # chat_id -> monotonic ts of last ACCEPTED msg (rate limit)
         self._last_nag_at = {}  # chat_id -> monotonic ts of last "too fast" notice (nag guard)
-        threading.Thread(target=self._loop, daemon=True).start()
+        supervisor.submit(self._loop, "tg-poll")
+    def _post(self, path, body, headers, timeout):
+        """One HTTPS POST to the Bot API. Telegram resets connections from time
+        to time (Errno 104 during TLS handshake): retry once, then raise so the
+        caller's own error handling runs."""
+        last = None
+        for attempt in range(2):
+            c = http.client.HTTPSConnection("api.telegram.org", timeout=timeout)
+            try:
+                c.request("POST", path, body, headers)
+                return json.loads(c.getresponse().read())
+            except OSError as e:  # reset / broken pipe / timeout: transient, retry
+                last = e
+                time.sleep(1)
+            finally:
+                c.close()
+        raise last
     def _api(self, method, **params):
         """One Bot API call; returns the full response dict (result / error_code)."""
-        body = json.dumps(params).encode()
-        c = http.client.HTTPSConnection("api.telegram.org", timeout=35)
-        try:
-            c.request("POST", f"/bot{self.token}/{method}", body, {"Content-Type": "application/json"})
-            return json.loads(c.getresponse().read())
-        finally:
-            c.close()
+        return self._post(f"/bot{self.token}/{method}", json.dumps(params).encode(),
+                          {"Content-Type": "application/json"}, 35)
     def _loop(self):
         offset = 0
         err_count = 0
@@ -333,13 +345,8 @@ class TelegramBot:
                         f"name=\"document\"; filename=\"{os.path.basename(path)}\"\r\n"
                         f"Content-Type: {ctype}\r\n\r\n".encode(),
                         data, f"\r\n--{boundary}--\r\n".encode()])
-        c = http.client.HTTPSConnection("api.telegram.org", timeout=60)
-        try:
-            c.request("POST", f"/bot{self.token}/sendDocument", body,
-                      {"Content-Type": f"multipart/form-data; boundary={boundary}"})
-            return json.loads(c.getresponse().read())
-        finally:
-            c.close()
+        return self._post(f"/bot{self.token}/sendDocument", body,
+                          {"Content-Type": f"multipart/form-data; boundary={boundary}"}, 60)
     def send_md(self, chat_id, text):
         """Markdown text as a .md document (exact 1:1 formatting)."""
         fd, tmp = tempfile.mkstemp(suffix=".md", prefix="necro-tg-")

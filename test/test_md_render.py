@@ -31,10 +31,12 @@ def test_headline_levels_get_bold_and_no_marker():
     assert PLAIN(out[2:3])[0] == "Drei" and ";1" in out[2]  # deeper levels: bold
 
 
-def test_headline_uses_the_chocolate_accent():
-    """The accent replaces the block grey: a headline must not inherit the base color."""
+def test_headline_uses_the_necro_green_accent():
+    """The accent replaces the block grey: a headline must not inherit the base color,
+    and chocolate (USER) stays reserved for user text."""
     out = raw("# Titel\n\nText")
-    assert r.USER in out[0] and r.TEXT not in out[0]
+    assert r.ACCENT in out[0] and r.TEXT not in out[0]
+    assert r.USER not in out[0]
     assert r.TEXT in out[2]  # body text keeps the block color
 
 
@@ -125,9 +127,20 @@ def test_table_renders_header_rule_and_rows():
     lines = md(t, 40)
     assert lines[0] == "Tool      Ergebnis  Status"
     assert lines[1] == "────────  ────────  ──────"  # rule spans each column, 2-space gap
-    assert lines[2] == "delegate  4         ok"
-    assert lines[3] == "peer      6         ok"
+    assert lines[2] == "delegate         4  ok"  # numeric column right-aligned
+    assert lines[3] == "peer             6  ok"
     assert "|" not in "".join(lines)
+
+def test_numeric_column_is_right_aligned():
+    t = "| Name | Menge | Notiz |\n|---|---|---|\n| a | 1 | x |\n| bb | 250 | y |"
+    lines = md(t, 40)
+    assert lines[2] == "a         1  x"  # number hugs the right edge of its column
+    assert lines[3] == "bb      250  y"
+
+def test_mixed_column_stays_left_aligned():
+    t = "| Wert |\n|---|\n| 42 |\n| abc |"
+    lines = md(t, 20)
+    assert lines[2] == "42" and lines[3] == "abc"  # no numeric column -> no alignment shift
 
 
 def test_table_header_is_bold():

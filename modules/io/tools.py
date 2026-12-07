@@ -8,6 +8,7 @@ environment. The user accepts this risk when they start NECRO. Path traversal
 (../../etc/passwd) is possible; containment is the user's responsibility
 (run in a container, restrict the mount)."""
 import os
+import re
 import shutil
 import signal
 import stat
@@ -21,6 +22,9 @@ BASH_TIMEOUT = 120  # s, wall-time cap of the bash tool (SSOT: run_bash default,
 TOOL_OUT_CAP = 8000  # max chars of tool output sent to the model (bash + grep)
 CONTENT_CAP = 20000  # max chars of file/context content sent to the model (SSOT: read_file,
                      # tool-result truncation in agent._run_one, MD context load in necro.py)
+EDIT_MAX_BYTES = 8 * 1024 * 1024  # edit_file size cap: read_text loads the whole file into
+                                  # RAM - a huge target (wrong path picked by the model) must
+                                  # fail with a clear error instead of spiking memory
 GREP_MAX_COUNT = 100  # max matches per file for the grep tool (SSOT: run_grep, tool description)
 GREP_TIMEOUT = 30  # s, wall-time cap of the grep tool (was a hard-coded 30 in subprocess.run)
 def cap_text(o, cap=TOOL_OUT_CAP):
@@ -117,14 +121,25 @@ def kill_group(p):
         except OSError:
             pass  # already dead
 
-def run_grep(pattern, path=".", stop=None):
+def run_grep(pattern, path=".", stop=None, ignore_case=False, context=0):
     """rg (fallback grep -rnE), 30 s timeout, TOOL_OUT_CAP cap. The wait polls stop
-    in short slices (wait_slices), so an abort does not hang until GREP_TIMEOUT."""
+    in short slices (wait_slices), so an abort does not hang until GREP_TIMEOUT.
+    ignore_case/context are optional model args: -i and -C N."""
     if not pattern:  # guard: an empty pattern matches every line of every file
         return "error: grep: missing 'pattern'"
-    cmd = ["rg", "-n", "--max-count", str(GREP_MAX_COUNT), "--", pattern, path or "."]
+    cmd = ["rg", "-n", "--max-count", str(GREP_MAX_COUNT)]
+    if ignore_case:
+        cmd.append("-i")
+    if context > 0:
+        cmd += ["-C", str(min(context, 10))]  # cap: a huge -C would blow the output cap anyway
+    cmd += ["--", pattern, path or "."]
     if not shutil.which("rg"):  # fallback for systems without ripgrep
-        cmd = ["grep", "-rnE", "--", pattern, path or "."]
+        cmd = ["grep", "-rnE"]
+        if ignore_case:
+            cmd.append("-i")
+        if context > 0:
+            cmd += ["-C", str(min(context, 10))]
+        cmd += ["--", pattern, path or "."]
     p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                          stderr=subprocess.DEVNULL, text=True, errors="replace",
                          start_new_session=True)
@@ -148,14 +163,27 @@ def run_grep(pattern, path=".", stop=None):
     if state == "timeout":
         return f"{o}\n[timeout after {GREP_TIMEOUT} s]".strip() if o else f"[timeout after {GREP_TIMEOUT} s]"
     return o or f"no matches (exit {p.returncode})"
-def read_file(path, offset=1, limit=0, stop=None):
+_RANGE = re.compile(r"^(.*):(\d+)(?:-(\d+))?$")
+def read_file(path, offset=None, limit=0, stop=None):
     """Read a file with 1-based offset/limit; CONTENT_CAP chars with a continuation
     marker. Both paths read BOUNDED: only the requested lines (plus one probe line)
     are touched, so a 2 GB log file or a venv cannot exhaust memory. The model
-    chooses offset/limit, i.e. these are untrusted values."""
+    chooses offset/limit, i.e. these are untrusted values.
+    Targeted-read syntax: 'path:28' / 'path:28-47' in the path selects the line
+    range (pi style) - used only when no explicit offset/limit is given and the
+    base file exists, so a real filename ending in ':<digits>' still wins."""
     if stop_hit(stop):
         return "[aborted]"
     p = Path(path).expanduser()
+    if isinstance(path, str):
+        if m := _RANGE.fullmatch(path):
+            base = Path(m[1]).expanduser()
+            if base.is_file():  # ':28' is a range only for a file that really exists
+                p = base
+                if not offset:  # explicit offset/limit args win over the suffix
+                    offset = m[2]
+                if not limit and m[3]:
+                    limit = max(1, int(m[3]) - int(m[2]) + 1)
     try:
         off, lim = max(1, int(offset or 1)), max(0, int(limit or 0))
     except (ValueError, TypeError):
@@ -165,15 +193,23 @@ def read_file(path, offset=1, limit=0, stop=None):
     except OSError as e:
         return f"error: cannot read {p}: {e.strerror or e}"
     with f:
+        head = f.read(8192)  # bounded sniff: a NUL byte in the first 8 KB means binary
+        if "\x00" in head:
+            return (f"error: {p} looks binary - not a text file "
+                    "(use look for images, bash for file info)")
+        f.seek(0)
         if off == 1 and not lim:
             t = f.read(CONTENT_CAP)  # bounded: a huge file is never fully loaded
             if len(t) < CONTENT_CAP:
                 return t
             # only a file with MORE content is truncated: a file of exactly
             # CONTENT_CAP chars would otherwise be reported truncated with
-            # 'continue with offset 1' - an endless re-read of the same content
+            # 'continue with offset 1' - an endless re-read of the same content.
+            # Compare BYTES: stat() counts bytes, len(t) counts chars - on UTF-8
+            # text with non-ASCII chars the char count is smaller and a complete
+            # file would look truncated.
             total = p.stat().st_size
-            if total <= len(t):
+            if total <= len(t.encode("utf-8", "replace")):
                 return t
             i = t.rfind("\n")
             if i > 0:
@@ -243,6 +279,13 @@ def edit_file(path, old, new):
     p = Path(path).expanduser()
     if p.is_dir():
         return f"error: {p} is a directory"
+    try:
+        size = p.stat().st_size  # size first: never load a huge file just to reject it
+    except OSError:
+        size = 0  # no file yet (create on write): no cap applies
+    if size > EDIT_MAX_BYTES:
+        return (f"error: {p} is {size // (1024 * 1024)} MB, edit_file cap is "
+                f"{EDIT_MAX_BYTES // (1024 * 1024)} MB - use bash (sed/awk) for large files")
     with file_lock(p):  # flock serializes inter- AND intra-process; read+count+write as one critical section
         s = p.read_text(errors="replace")
         if (k := s.count(old)) != 1:
@@ -256,7 +299,8 @@ def edit_file(path, old, new):
 # error instead of a request the server cannot parse.
 LOOK_MAX_BYTES = 8 * 1024 * 1024  # hard cap, checked BEFORE the read (no 200 MB read)
 _MAGIC = ((b"\xff\xd8\xff", "image/jpeg", "jpeg"),
-          (b"\x89PNG\r\n\x1a\n", "image/png", "png"))
+          (b"\x89PNG\r\n\x1a\n", "image/png", "png"),
+          (b"GIF8", "image/gif", "gif"))  # GIF87a and GIF89a share the 'GIF8' prefix
 def _image_kind(head):
     """(mime, short type) from the first bytes, or (None, None) when unsupported.
     WebP carries 'RIFF' at 0 and 'WEBP' at 8 - checked separately because the
@@ -298,7 +342,7 @@ def run_look(path):
         return f"error: look: cannot read {p}: {e.strerror or e}", None, None
     mime, short = _image_kind(data[:12])
     if mime is None:
-        return (f"error: look: {p} is not JPEG, PNG or WebP "
-                "(GIF/BMP are not supported)", None, None)
+        return (f"error: look: {p} is not JPEG, PNG, WebP or GIF "
+                "(BMP is not supported)", None, None)
     text_line = f"image: {p} ({short}, {max(1, size // 1024)} KB)"
     return text_line, base64.b64encode(data).decode("ascii"), mime

@@ -5,7 +5,7 @@ The caps and the peer helpers necro.py owns are read from self.cfg (one namespac
 bound by the composition root, so no module global is mutated at runtime)."""
 import hashlib, json, os, threading, time
 
-from modules.core import inference
+from modules.core import inference, supervisor
 
 class TurnMixin:
     def _tg_mirror_chats(self, chat_id):
@@ -36,11 +36,14 @@ class TurnMixin:
         def ticker():
             while not stop_ticker.wait(4):  # typing indicator expires after ~5s
                 for cid in mirror:
-                    self.tg.typing(cid)
+                    try:
+                        self.tg.typing(cid)
+                    except Exception:
+                        pass  # cosmetic: a dead network must not kill this thread
         if mirror:
             for cid in mirror:
                 self.tg.typing(cid)  # show "typing…" while we work
-            threading.Thread(target=ticker, daemon=True).start()
+            supervisor.submit(ticker, "tg-typing")
         tg_milestone = 0  # progress milestone every TG_MILESTONE_EVERY steps (telegram turns only)
         self._last_turn_error = None  # abort reason for the peer reply (do_POST reads it)
         try:
@@ -72,7 +75,7 @@ class TurnMixin:
                         # same shape as the queued head line: marker + indented prompt body
                         self._queued_block.text = "(started early at the step boundary)\n  ↳ " + t
                         self._queued_block = None
-                    threading.Thread(target=self.submit, args=(t,), daemon=True).start()
+                    supervisor.submit(self.submit, "queued-turn", t)
                     # wait until the new turn has actually started (turns incremented)
                     # so the finally guard below can tell the two turns apart.
                     # Only TURN commands increment turns - a queued command
@@ -183,8 +186,8 @@ class TurnMixin:
                 self._queued = False
                 t = self._queued_text
                 self._queued_text = ""
-                threading.Thread(target=self.submit, args=(t,), daemon=True).start()
+                supervisor.submit(self.submit, "queued-turn", t)
             if self._tg_queued is not None:  # queued telegram prompt: same
                 text, chat_id, sender = self._tg_queued
                 self._tg_queued = None
-                threading.Thread(target=self.tg_submit, args=(text, chat_id, sender), daemon=True).start()
+                supervisor.submit(self.tg_submit, "queued-tg", text, chat_id, sender)

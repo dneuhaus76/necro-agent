@@ -53,6 +53,27 @@ def test_load_cfg_invalid_json_is_skipped(tmp_path, monkeypatch):
     assert path is None and cfg == {}
 
 
+def test_load_cfg_xdg_config_dir(tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    xdg = tmp_path / "xdg"
+    (xdg / "necro").mkdir(parents=True)
+    (xdg / "necro" / "necro.cfg").write_text('{"model": "xdg-model"}')
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(xdg))
+    monkeypatch.chdir(tmp_path)  # cwd has no necro.cfg
+    path, cfg = load_cfg(tmp_path / "script")
+    assert path == str(xdg / "necro" / "necro.cfg") and cfg["model"] == "xdg-model"
+
+
+def test_load_cfg_env_override_wins(tmp_path, monkeypatch):
+    (tmp_path / "custom.cfg").write_text('{"model": "env-model"}')
+    monkeypatch.setenv("HOME", str(tmp_path / "empty-home"))
+    monkeypatch.setenv("NECRO_CFG", str(tmp_path / "custom.cfg"))
+    monkeypatch.chdir(tmp_path)
+    path, cfg = load_cfg(tmp_path)  # cwd has no necro.cfg, env must still win
+    assert path == str(tmp_path / "custom.cfg") and cfg["model"] == "env-model"
+
+
 def test_cap_key_and_cap(monkeypatch):
     models = {"Qwen3-8": 16000, "*": 60000}
     assert cap_key("Qwen3-8-Q8_0.gguf", models) == "Qwen3-8"
