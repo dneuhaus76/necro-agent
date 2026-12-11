@@ -8,6 +8,13 @@ ui imports only core.palette).
 import os, re, shutil, time
 
 
+def word_bounds(buf, cur):
+    """Start index + text of the word under the cursor (the TAB-completion unit)."""
+    start = cur
+    while start > 0 and buf[start - 1] not in " \t":
+        start -= 1
+    return start, buf[start:cur]
+
 class KeyHandler:
     """Key handling for the App (mixin): expects the App state (buf, cur, rx,
     menu, history, ...) and the App methods ins/submit/abort to exist."""
@@ -29,6 +36,8 @@ class KeyHandler:
             self.branch_menu = None
         b, cur = self.buf, self.cur
         if c in "\r\n":
+            if self._menu_confirm():  # dropdown open: Enter picks the entry, no submit
+                return
             self.submit()
         elif c in "\x7f\x08":
             if cur:
@@ -51,17 +60,18 @@ class KeyHandler:
         elif c == "\x18":
             self.show_edits = not self.show_edits
         elif c == "\x09":
-            self.tab_complete()
+            if not self._menu_confirm():  # dropdown open: TAB picks the entry
+                self.tab_complete()
         elif c == "@":
             self.ins("@")  # ins() closes the popup, so reopen it with all skills
-            names = [n for n, _, _ in getattr(self, "_skills", [])]
+            names = sorted(n for n, _, _ in getattr(self, "_skills", []))
             self.menu, self.menu_sel = (names, 0) if names else (None, 0)
         elif c >= " ":
             had_menu = self.menu is not None
             self.ins(c)
             if had_menu and (m := re.search(r"@([A-Za-z0-9_-]*)$", self.buf[:self.cur])):
                 # '@' menu open: keep the candidate list in sync with the typed word
-                names = [n for n, _, _ in getattr(self, "_skills", []) if n.startswith(m.group(1))]
+                names = sorted(n for n, _, _ in getattr(self, "_skills", []) if n.startswith(m.group(1)))
                 self.menu, self.menu_sel = (names or ["(no matches)"]), 0
     def paste(self, text):
         """Bracketed paste: a single line goes in as typed text; a multi-line block
@@ -80,6 +90,23 @@ class KeyHandler:
         with no stored content stays literal (typed or copied marker text)."""
         return re.sub(r"\[paste #(\d+)( \+\d+ lines)?\]",
                       lambda m: self.pastes.get(int(m[1]), m[0]), t)
+    def _menu_confirm(self):
+        """Enter/TAB while the dropdown is open: insert the selected candidate
+        into the word being typed and close the menu. Returns False when there
+        is nothing to pick (menu closed or '(no matches)')."""
+        if not self.menu or self.menu == ["(no matches)"]:
+            return False
+        item = self.menu[self.menu_sel]
+        start, word = word_bounds(self.buf, self.cur)
+        if word.startswith(("/", "@")):  # command / skill: trailing space keeps typing flowing
+            full, extra = item, " "
+        else:  # file name: a directory gets a trailing '/', like single-candidate TAB
+            full = item
+            extra = "/" if os.path.isdir(os.path.join(os.path.dirname(word) or ".", item)) else ""
+        self.buf = self.buf[:start] + full + extra + self.buf[self.cur:]
+        self.cur = start + len(full) + len(extra)
+        self.menu, self.menu_sel, self._tab_cycle, self._tab_i = None, 0, None, 0
+        return True
     def _tab_apply(self, cands, typed_dir, name, start, cur, b, single_extra=""):
         """Shared TAB cycle logic (commands and files): no-match popup, single-candidate
         insert (+ single_extra), longest common prefix, then cycling."""
@@ -120,19 +147,16 @@ class KeyHandler:
         """bash-like TAB completion: '/' commands (single slash) and file names
         (relative to cwd); a unique directory gets a trailing '/'."""
         b, cur = self.buf, self.cur
-        start = cur
-        while start > 0 and b[start - 1] not in " \t":
-            start -= 1
-        word = b[start:cur]
+        start, word = word_bounds(b, cur)
         if not word:
             return
         if word.startswith("/") and word.count("/") == 1:  # internal command
             cmds = ("/help", "/status", "/quit", "/clear", "/new", "/model", "/cd", "/review", "/test", "/plan", "/branch")
-            self._tab_apply([c for c in cmds if c.startswith(word)], "", word, start, cur, b, single_extra=" ")
+            self._tab_apply(sorted(c for c in cmds if c.startswith(word)), "", word, start, cur, b, single_extra=" ")
             return
         if word.startswith("@"):  # skill pick: TAB cycles/inserts, submit expands '@name'
             names = [n for n, _, _ in getattr(self, "_skills", [])]
-            self._tab_apply([n for n in names if n.startswith(word[1:])], "", word, start, cur, b,
+            self._tab_apply(sorted(n for n in names if n.startswith(word[1:])), "", word, start, cur, b,
                             single_extra=" ")
             return
         d, name = os.path.split(word)
@@ -143,7 +167,7 @@ class KeyHandler:
             entries = [e for e in os.listdir(d) if not e.startswith(".") and not e.endswith(".lock")]
         except OSError:
             return  # unreadable dir: leave the word alone
-        cands = [e for e in entries if e.startswith(name)]
+        cands = sorted(e for e in entries if e.startswith(name))
         # the directory prefix exactly as typed ('./', 'sub/', or '') - os.path.split
         # normalizes './x' to d='.', so the typed prefix must be kept separately or TAB
         # would drop it (the user could only ever pick the first candidate of a browse).
@@ -180,27 +204,25 @@ class KeyHandler:
         # 6 footer lines); H - 5 scrolled 4 lines past the viewport per press
         page = max(shutil.get_terminal_size((80, 24)).lines - 9, 1)
         if f == "A":
-            if getattr(self, "branch_menu", None):  # /branch menu open: arrows select
+            if self.menu and len(self.menu) > 1:  # dropdown open: up/down pick the entry
+                self.menu_sel = max(0, self.menu_sel - 1)
+            elif getattr(self, "branch_menu", None):  # /branch menu open: arrows select
                 self.branch_sel = max(0, self.branch_sel - 1)
                 self.dirty = True
             else:
                 self.hist_nav(True)  # arrows = history only; content scroll is PgUp/PgDn/wheel
         elif f == "B":
-            if getattr(self, "branch_menu", None):
+            if self.menu and len(self.menu) > 1:
+                self.menu_sel = min(len(self.menu) - 1, self.menu_sel + 1)
+            elif getattr(self, "branch_menu", None):
                 self.branch_sel = min(len(self.branch_menu) - 1, self.branch_sel + 1)
                 self.dirty = True
             else:
                 self.hist_nav(False)
         elif f == "C":
-            if self.menu and len(self.menu) > 1:  # popup open: arrows scroll the menu
-                self.menu_sel = (self.menu_sel + 1) % len(self.menu)
-            else:
-                self.cur = min(len(self.buf), self.cur + 1)
+            self.cur = min(len(self.buf), self.cur + 1)
         elif f == "D":
-            if self.menu and len(self.menu) > 1:
-                self.menu_sel = (self.menu_sel - 1) % len(self.menu)
-            else:
-                self.cur = max(0, self.cur - 1)
+            self.cur = max(0, self.cur - 1)
         elif f == "H" or (f == "~" and p in ("1", "7")):
             self.cur = 0
         elif f == "F" or (f == "~" and p in ("4", "8")):

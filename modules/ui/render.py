@@ -132,29 +132,27 @@ def wrap_segs(segs, width):
                 lines[-1].append((tok, st))
                 cur += w
     return lines
-def menu_line(items, sel, width):
-    """horizontal popup menu - a window of items that fits in `width` cols, the
-    selected item is highlighted, '‹'/'›' mark items outside the window."""
+MENU_ROWS = 5  # dropdown height cap: the menu may never cover more than 5 rows
+
+def menu_block(items, sel, width):
+    """Vertical dropdown menu: at most MENU_ROWS lines, a window around the
+    selection. '↑n'/'↓n' mark items outside the window; the selected row is
+    bold ACCENT with a '▸' marker. Returns one styled line per row."""
     if not items:
-        return ""
-    budget = max(width, 12) - 2  # reserve one col per side for the arrows
-    n, used = 0, 0
-    for it in items:
-        cost = sw(it) + (2 if n else 0)
-        if n and used + cost > budget:
-            break
-        used += cost
-        n += 1
-    n = min(n, len(items))
-    off = min(max(0, sel - n + 1), max(0, len(items) - n))  # keep the selection visible
-    segs = [("‹", "")] if off else []
+        return []
+    n = min(MENU_ROWS, len(items))
+    off = min(max(0, sel - n // 2), max(0, len(items) - n))  # keep the selection visible
+    lines = []
     for i in range(off, off + n):
-        segs.append((items[i], "b" if i == sel else ""))
-        if i < off + n - 1:
-            segs.append(("  ", ""))
-    if off + n < len(items):
-        segs.append(("›", ""))
-    return emit(segs, MUTED)
+        txt = ("▸ " if i == sel else "  ") + items[i]
+        if i == off and off:
+            txt = f"↑{off} " + txt
+        if i == off + n - 1 and off + n < len(items):
+            txt += f" ↓{len(items) - off - n}"
+        txt = fit(txt, width)
+        style = f"\x1b[0;1;{ACCENT}m" if i == sel else f"\x1b[0;{MUTED}m"
+        lines.append(f"{style}{txt}{' ' * max(0, width - sw(txt))}\x1b[0m")
+    return lines
 def diff_view(src, old, new):
     """Numbered diff of one edit (old-file line numbers) for display and model context."""
     start = src[:src.index(old)].count("\n") + 1

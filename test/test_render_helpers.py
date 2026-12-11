@@ -1,8 +1,8 @@
-"""Tests for modules/ui/render.py – pure helper functions (cw, fit, cut_segs, menu_line)."""
+"""Tests for modules/ui/render.py – pure helper functions (cw, fit, cut_segs, menu_block)."""
 import sys, os
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "modules"))
 
-from ui.render import cw, sw, fit, cut_segs, menu_line
+from ui.render import cw, sw, fit, cut_segs, menu_block
 
 
 # --- cw: character width ---
@@ -74,34 +74,40 @@ def test_cut_segs_empty_input():
     assert cut_segs([], 10) == []
 
 
-# --- menu_line: horizontal popup menu ---
+# --- menu_block: vertical dropdown menu (max 5 rows) ---
 
-def test_menu_line_empty():
-    assert menu_line([], 0, 40) == ""
-
-
-def test_menu_line_single_item():
-    out = menu_line(["Go"], 0, 40)
-    assert "Go" in out
+def test_menu_block_empty():
+    assert menu_block([], 0, 40) == []
 
 
-def test_menu_line_selection_highlighted():
-    """The selected item gets bold SGR (contains \x1b[0;...;1m)."""
-    out = menu_line(["A", "B", "C"], 1, 40)
-    # B is selected -> bold style present
-    assert "\x1b[" in out
+def test_menu_block_single_item():
+    out = menu_block(["Go"], 0, 40)
+    assert len(out) == 1 and "Go" in out[0]
 
 
-def test_menu_line_window_shows_arrows():
-    """When items don't fit and selection is in the middle, both arrows appear."""
+def test_menu_block_max_five_rows():
+    """The dropdown never covers more than 5 rows."""
     items = [f"Item{i}" for i in range(20)]
-    out = menu_line(items, 10, 20)
-    assert "\u2039" in out  # ‹ left arrow (items before window)
-    assert "\u203a" in out  # › right arrow (items after window)
+    assert len(menu_block(items, 0, 40)) == 5
 
 
-def test_menu_line_selection_kept_visible():
+def test_menu_block_selection_highlighted():
+    """The selected row is bold (\x1b[0;1;...), other rows are not."""
+    out = menu_block(["A", "B", "C"], 1, 40)
+    assert "\x1b[0;1;" in out[1]
+    assert "\x1b[0;1;" not in out[0] and "\x1b[0;1;" not in out[2]
+
+
+def test_menu_block_window_indicators():
+    """Items outside the 5-row window are marked with an up/down count."""
+    items = [f"Item{i}" for i in range(20)]
+    out = menu_block(items, 10, 40)
+    assert "\u2191" in out[0]  # ↑ items before the window
+    assert "\u2193" in out[-1]  # ↓ items after the window
+
+
+def test_menu_block_selection_kept_visible():
     """Selecting a far item scrolls the window to keep it visible."""
     items = [f"I{i}" for i in range(20)]
-    out = menu_line(items, 19, 20)
-    assert "I19" in out
+    out = menu_block(items, 19, 40)
+    assert any("I19" in ln for ln in out)

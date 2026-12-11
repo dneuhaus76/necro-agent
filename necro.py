@@ -84,8 +84,8 @@ TG_CHATS = [c for c in (os.environ.get("NECRO_TELEGRAM_CHATS") or CFG.get("teleg
 HELP_TUI = (
     "Keys:\n"
     "  ^t thinking · ^o tools · ^x edits\n"
-    "  ↑/↓ history · PgUp/PgDn scroll · Alt+Enter newline\n"
-    "  TAB complete (/commands, files) · @ pick a skill · Esc abort / close menu · ^c clear (idle) / abort (busy)\n"
+    "  ↑/↓ history (menu open: pick entry) · PgUp/PgDn scroll · Alt+Enter newline\n"
+    "  TAB complete (/commands, files) · Enter/TAB pick menu entry · @ pick a skill · Esc abort / close menu · ^c clear (idle) / abort (busy)\n"
     "Commands:\n"
     "  /help            - this reference\n"
     "  /model [name]    - model details / switch model\n"

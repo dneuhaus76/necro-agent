@@ -5,7 +5,7 @@ the values necro.py owns are read from self.cfg (SSOT stays in necro.py)."""
 import bisect, os, shutil, subprocess, time
 from modules.ui import render as _render
 from modules.ui.render import (USER, TEXT, MUTED, ERROR, TELEGRAM, ACCENT,
-                               cw, sw, clean, chunks, fit, emit, wrap_segs, md_lines, menu_line,
+                               cw, sw, clean, chunks, fit, emit, wrap_segs, md_lines, menu_block,
                                is_err)
 
 _GIT_BRANCH = None
@@ -139,8 +139,12 @@ class ViewMixin:
                 style = f"\x1b[0;1;{ACCENT}m" if i == sel else f"\x1b[0;{MUTED}m"
                 menu_rows.append(f"{style}{txt}{' ' * max(0, W - sw(txt))}\x1b[0m")
         n_menu = len(menu_rows)
-        # 2 header lines + 1 separator + footer (menu/hint/sep/input x n_in/sep/cwd/status)
-        ch = max(H - 9 - (n_in - 1) - n_menu, 1)  # wrapped input lines take room from the content
+        # dropdown menu (TAB candidates, '@' skills): opens BELOW the input line,
+        # at most 5 rows - it takes room from the content area like the /branch menu
+        pm_rows = _render.menu_block(self.menu, self.menu_sel, W) if self.menu else []
+        n_pm = len(pm_rows)
+        # 2 header lines + 1 separator + footer (hint/sep/input x n_in/menu/sep/cwd/status)
+        ch = max(H - 9 - (n_in - 1) - n_menu - n_pm, 1)  # wrapped input + menu take room from the content
         step = f" {self.step}/{self.cfg.TURN_MAX_STEPS} " if self.busy else " "
         # think:<server state> - the server decides what really happens. When it
         # contradicts the ^t toggle, show both ('on/off' = requested/server) so a
@@ -221,10 +225,7 @@ class ViewMixin:
         right_w = sum(sw(t) for t, _ in segs)  # real width of the colored segments (join spaces not included)
         status = f"\x1b[0;{MUTED};{_render.bg('panel_bg')}m{left}{' ' * max(1, W - sw(left) - right_w)}{right_col}\x1b[0m"
         y = ch + 4 + n_menu  # first footer line: shifted down by the /branch menu height
-        # the horizontal popup menu (TAB candidates) takes the hint line; the
-        # transient tab_hint (e.g. "queued - …") shows when no menu is open
-        hint = menu_line(self.menu, self.menu_sel, W) if self.menu else \
-            (f"\x1b[0;{MUTED}m{fit(self.tab_hint, W)}\x1b[0m" if self.tab_hint else "")
+        hint = f"\x1b[0;{MUTED}m{fit(self.tab_hint, W)}\x1b[0m" if self.tab_hint else ""
         cwd = os.getcwd()
         branch = git_branch()
         cwd_disp = fit(f"{cwd} ({branch})" if branch else cwd, W)
@@ -242,16 +243,18 @@ class ViewMixin:
             rows[r + 4] = view[r] if r < len(view) else ""
         for i, ln in enumerate(menu_rows):  # list menu sits between content and hint
             rows[y - n_menu + i] = ln
-        rows.update({y: hint, y + 1: sep, y + 2 + n_in: sep, y + 3 + n_in: cwd_line, y + 4 + n_in: status})
+        for i, ln in enumerate(pm_rows):  # dropdown menu opens below the input lines
+            rows[y + 2 + n_in + i] = ln
+        yb = y + 2 + n_in + n_pm  # footer below the dropdown menu
+        rows.update({y: hint, y + 1: sep, yb: sep, yb + 1: cwd_line, yb + 2: status})
         f = []
-        # a resize (SIGWINCH) reflows the alternate screen, so the _last_view cache
-        # no longer matches the screen: force a full rewrite of every row in the new
-        # layout and clear rows written at the old layout that fall OUTSIDE it.
+        # rows written at older positions (menu closed, input shrank, resize) must be
+        # cleared, or stale text stays on screen
+        stale = (set(self._last_view) | self._last_input_rows) - set(rows) - set(inp_rows)
+        for r in sorted(stale):
+            f.append(f"\x1b[{r};1H\x1b[2K")
         if self._last_wh is not None and (W, H) != self._last_wh:
-            old = set(self._last_view) | self._last_input_rows
-            for r in sorted(old - set(rows) - set(inp_rows)):
-                f.append(f"\x1b[{r};1H\x1b[2K")
-            self._last_view = {}
+            self._last_view = {}  # resize reflows the screen: cache no longer matches
         self._last_wh = (W, H)
         self._last_input_rows = set(inp_rows)
         cur_line = y + 2 + cur_row  # the row holding the cursor - written last
