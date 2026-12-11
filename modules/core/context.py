@@ -1,5 +1,19 @@
 """NECRO context management: pure helpers for keeping the context lean.
 No App state - unit-testable without a server."""
+def user_points(messages):
+    """Branch points of the live context: [(index, text)] of every 'user' message
+    (absolute index into `messages`, text stripped). The system line is skipped
+    implicitly (it is not role 'user'). Empty text is kept - an empty user line
+    is still a valid point to branch from."""
+    return [(i, (m.get("content") or "").strip())
+            for i, m in enumerate(messages) if m.get("role") == "user"]
+def branch_to(messages, idx):
+    """Cut the context so the user message at `idx` is the LAST line (the next
+    prompt continues from there). Returns (new_messages, ok). Out-of-range idx:
+    unchanged, ok=False."""
+    if not 0 <= idx < len(messages) or messages[idx].get("role") != "user":
+        return messages, False
+    return messages[:idx + 1], True
 def trim_tool_results(messages, max_len=4000, keep=2000):
     """
     @stable | verified: 2026-11 - frozen: change only on failing test or hard requirement

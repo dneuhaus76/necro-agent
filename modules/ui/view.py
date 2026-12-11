@@ -125,17 +125,22 @@ class ViewMixin:
         W, H = shutil.get_terminal_size((80, 24))
         spin = self.cfg.SPINNER[int(time.time() * 10) % 10] if self.busy else " "
         inp_plain, cur_row, cur_col = self.input_lines(spin, W)
-        # diagnostic log only (no behaviour change): a spin_only tick while idle is
-        # the race window where a busy braille frame can be the last thing written
-        # to the input row - the user then sees a braille char instead of '›'.
-        # Log every occurrence so the fault log shows WHEN it can happen.
-        if not self.busy and spin_only:
-            from modules.core import faultlog  # lazy: only on the idle-tick path
-            faultlog.write("warn", "spinner race: spin_only tick while idle "
-                                   f"(frame {spin!r} vs prompt marker {self.cfg.MARK_USER!r})")
         n_in = len(inp_plain)
-        # 2 header lines + 1 separator + footer (hint/sep/input x n_in/sep/cwd/status)
-        ch = max(H - 9 - (n_in - 1), 1)  # wrapped input lines take room from the content
+        # /branch list menu: numbered user messages above the hint line (pi-style
+        # vertical list). The menu rows take room from the content area, so the
+        # whole footer block shifts down by n_menu.
+        bm = getattr(self, "branch_menu", None)
+        menu_rows = []
+        if bm:
+            menu_rows.append(f"\x1b[0;{MUTED}m{fit(' branch from: arrows select · Enter branch · d delete line · Esc close', W)}\x1b[0m")
+            sel = getattr(self, "branch_sel", 0)
+            for i, (_, label) in enumerate(bm):
+                txt = fit(f"  {i + 1:>2}. {label}", W)
+                style = f"\x1b[0;1;{ACCENT}m" if i == sel else f"\x1b[0;{MUTED}m"
+                menu_rows.append(f"{style}{txt}{' ' * max(0, W - sw(txt))}\x1b[0m")
+        n_menu = len(menu_rows)
+        # 2 header lines + 1 separator + footer (menu/hint/sep/input x n_in/sep/cwd/status)
+        ch = max(H - 9 - (n_in - 1) - n_menu, 1)  # wrapped input lines take room from the content
         step = f" {self.step}/{self.cfg.TURN_MAX_STEPS} " if self.busy else " "
         # think:<server state> - the server decides what really happens. When it
         # contradicts the ^t toggle, show both ('on/off' = requested/server) so a
@@ -215,7 +220,7 @@ class ViewMixin:
         right_col = "".join("\x1b[0;%s;%sm%s\x1b[0m" % (c, _render.bg("panel_bg"), t) for t, c in segs)
         right_w = sum(sw(t) for t, _ in segs)  # real width of the colored segments (join spaces not included)
         status = f"\x1b[0;{MUTED};{_render.bg('panel_bg')}m{left}{' ' * max(1, W - sw(left) - right_w)}{right_col}\x1b[0m"
-        y = ch + 4  # first footer line
+        y = ch + 4 + n_menu  # first footer line: shifted down by the /branch menu height
         # the horizontal popup menu (TAB candidates) takes the hint line; the
         # transient tab_hint (e.g. "queued - …") shows when no menu is open
         hint = menu_line(self.menu, self.menu_sel, W) if self.menu else \
@@ -235,6 +240,8 @@ class ViewMixin:
         rows = {1: h1, 2: h2, 3: sep}
         for r in range(ch):
             rows[r + 4] = view[r] if r < len(view) else ""
+        for i, ln in enumerate(menu_rows):  # list menu sits between content and hint
+            rows[y - n_menu + i] = ln
         rows.update({y: hint, y + 1: sep, y + 2 + n_in: sep, y + 3 + n_in: cwd_line, y + 4 + n_in: status})
         f = []
         # a resize (SIGWINCH) reflows the alternate screen, so the _last_view cache

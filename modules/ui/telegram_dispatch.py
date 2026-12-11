@@ -26,6 +26,7 @@ TG_COMMAND_SPECS = (
     ("status", "context and token usage"),
     ("tg_sendfile", "send a local file to telegram"),
     ("compact", "shrink the context now"),
+    ("branch", "go back to an earlier point"),
     ("tg_menu_update", "push the command menu"),
     ("help", "this list"),
     ("tg_menu_remove", "clear the Telegram command menu"),

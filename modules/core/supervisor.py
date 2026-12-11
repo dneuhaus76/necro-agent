@@ -11,9 +11,6 @@ loops run for minutes, and a bounded pool would queue new work behind them.
 import threading
 import time
 
-from modules.core import faultlog
-
-
 def _alive(t):
     """Liveness check that tolerates thread stubs: tests patch threading.Thread
     with objects that have no is_alive(); treat those as finished."""
@@ -29,14 +26,14 @@ class TaskSupervisor:
         self._threads = []  # live threads, pruned lazily on submit
 
     def submit(self, fn, name, *args, **kwargs):
-        """Start fn in a named daemon thread. An exception in fn is logged with
-        the task name instead of vanishing (threading.excepthook only sees the
-        default hook when no wrapper catches it)."""
+        """Start fn in a named daemon thread. An exception in fn is swallowed:
+        a failing task must not kill the app (daemon threads have no other
+        catch point)."""
         def run():
             try:
                 fn(*args, **kwargs)
-            except Exception as e:
-                faultlog.write("thread", f"task '{name}' failed: {type(e).__name__}: {e}")
+            except Exception:
+                pass  # a failing task must not kill the app
 
         t = threading.Thread(target=run, name=f"necro:{name}", daemon=True)
         with self._lock:

@@ -12,6 +12,21 @@ class KeyHandler:
     """Key handling for the App (mixin): expects the App state (buf, cur, rx,
     menu, history, ...) and the App methods ins/submit/abort to exist."""
     def key(self, c):
+        # /branch list menu open: Enter confirms, 'd' deletes the selected line,
+        # Esc closes; any other key closes the menu and is handled normally
+        # (typing must not be eaten)
+        if getattr(self, "branch_menu", None):
+            if c in "\r\n":
+                self.branch_confirm()
+                return
+            if c == "d":
+                self.branch_delete()  # delete the selected line, menu stays open
+                return
+            if c == "\x1b":
+                self.branch_menu = None
+                self.dirty = True
+                return
+            self.branch_menu = None
         b, cur = self.buf, self.cur
         if c in "\r\n":
             self.submit()
@@ -112,7 +127,7 @@ class KeyHandler:
         if not word:
             return
         if word.startswith("/") and word.count("/") == 1:  # internal command
-            cmds = ("/help", "/status", "/quit", "/clear", "/new", "/model", "/cd", "/review", "/test", "/plan")
+            cmds = ("/help", "/status", "/quit", "/clear", "/new", "/model", "/cd", "/review", "/test", "/plan", "/branch")
             self._tab_apply([c for c in cmds if c.startswith(word)], "", word, start, cur, b, single_extra=" ")
             return
         if word.startswith("@"):  # skill pick: TAB cycles/inserts, submit expands '@name'
@@ -165,9 +180,17 @@ class KeyHandler:
         # 6 footer lines); H - 5 scrolled 4 lines past the viewport per press
         page = max(shutil.get_terminal_size((80, 24)).lines - 9, 1)
         if f == "A":
-            self.hist_nav(True)  # arrows = history only; content scroll is PgUp/PgDn/wheel
+            if getattr(self, "branch_menu", None):  # /branch menu open: arrows select
+                self.branch_sel = max(0, self.branch_sel - 1)
+                self.dirty = True
+            else:
+                self.hist_nav(True)  # arrows = history only; content scroll is PgUp/PgDn/wheel
         elif f == "B":
-            self.hist_nav(False)
+            if getattr(self, "branch_menu", None):
+                self.branch_sel = min(len(self.branch_menu) - 1, self.branch_sel + 1)
+                self.dirty = True
+            else:
+                self.hist_nav(False)
         elif f == "C":
             if self.menu and len(self.menu) > 1:  # popup open: arrows scroll the menu
                 self.menu_sel = (self.menu_sel + 1) % len(self.menu)
