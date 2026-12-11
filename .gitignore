@@ -1,5 +1,7 @@
 # whitelist: only these go to git
 /*
+/app/
+/Dockerfile
 !necro.py
 !necro.cfg.example
 !README.md
@@ -17,6 +19,12 @@ _assets/*.lock
 !scripts/
 scripts/*.lock
 !.gitignore
+!.github/
+.github/**/*.lock
+!/app/
+app/*
+!app/entrypoint.sh
+!app/env-snapshot.sh
 **/__pycache__/
 *.pyc
 *.lock

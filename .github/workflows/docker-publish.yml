@@ -1,0 +1,86 @@
+name: Docker Publish
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'VERSION'
+
+env:
+  REGISTRY: docker.io
+  IMAGE: dneuhaus76/necro-agent
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Read version
+        id: ver
+        run: echo "version=$(tr -d '[:space:]' < VERSION)" >> "$GITHUB_OUTPUT"
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
+
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Login to Docker Hub
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ vars.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Build & push (amd64 + arm64)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          build-args: |
+            VERSION=${{ steps.ver.outputs.version }}
+          tags: |
+            ${{ env.IMAGE }}:${{ steps.ver.outputs.version }}
+            ${{ env.IMAGE }}:latest
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Update Docker Hub description
+        run: |
+          jq -n --arg desc "$(cat README.md)" '{full_description: $desc}' | \
+            curl -sf --retry 3 --retry-delay 2 --retry-all-errors -X PATCH \
+              -u "${{ vars.DOCKERHUB_USERNAME }}:${{ secrets.DOCKERHUB_TOKEN }}" \
+              -H "Content-Type: application/json" \
+              -d @- \
+              "https://hub.docker.com/v2/repositories/dneuhaus76/necro-agent/"
+
+  notify:
+    needs: [build]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Send Telegram Status
+        env:
+          TG_TOKEN: ${{ secrets.TG_TOKEN }}
+          TG_CHAT_ID: ${{ vars.TG_CHAT_ID }}
+          RESULT: ${{ needs.build.result }}
+        run: |
+          case "${RESULT}" in
+            success) ICON="✅"; TEXT="SUCCESS" ;;
+            failure) ICON="❌"; TEXT="FAILED" ;;
+            cancelled) ICON="⚠️"; TEXT="CANCELLED" ;;
+            *) ICON="⚪"; TEXT="UNKNOWN" ;;
+          esac
+
+          MESSAGE=$(printf '%s *Docker:* %s\n*Workflow: necro-agent*\n*User:* %s' \
+            "${ICON}" "${TEXT}" "${{ github.actor }}")
+
+          curl -s -f --retry 3 --retry-delay 2 --retry-all-errors -X POST "https://api.telegram.org/bot${TG_TOKEN}/sendMessage" \
+            --data-urlencode "chat_id=${TG_CHAT_ID}" \
+            --data-urlencode "text=${MESSAGE}" \
+            -d "parse_mode=Markdown"
