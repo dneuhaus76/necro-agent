@@ -137,6 +137,7 @@ class FakeApp:
         self.blocks = []
         self.scroll, self.dirty = 0, False
         self.branch_menu, self.branch_sel = None, 0
+        self.ctx_used = 1000  # simulates a stale real token count
 
     def add(self, kind, text="", color=None):
         self.blocks.append((kind, text))
@@ -255,3 +256,21 @@ def test_branch_is_not_a_turn():
         assert necro.App._is_turn_text(t) is False
     assert necro.App._is_turn_text("/branchFoo") is True  # falls through to a turn
     assert necro.App._is_turn_text("hello") is True
+
+
+def test_branch_cut_resets_ctx_used():
+    """After a branch cut the real token count must drop to 0 so /status shows
+    the new (smaller) context estimate until the next API call."""
+    a = FakeApp(_msgs("user", "assistant", "user", "assistant"))
+    assert a.ctx_used == 1000  # stale value before cut
+    necro.App._branch_pick(a, "1")
+    assert a.ctx_used == 0
+
+
+def test_branch_delete_resets_ctx_used():
+    """After deleting a line the real token count must also drop to 0."""
+    a = FakeApp(_msgs("user", "assistant", "user", "assistant"))
+    necro.App.open_branch_menu(a)
+    assert a.ctx_used == 1000
+    necro.App.branch_delete(a)
+    assert a.ctx_used == 0

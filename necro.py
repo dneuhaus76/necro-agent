@@ -525,6 +525,7 @@ class App(KeyHandler, TurnMixin, ViewMixin):
             self.add("info", "branch: point no longer valid (context changed)")
             return
         self.db_sync()
+        self.ctx_used = 0  # reset: real token count is stale after the cut
         self.scroll = 0
         self.add("info", f'branch: context now ends at "{label}" - the next prompt continues here')
         self.dirty = True
@@ -577,6 +578,7 @@ class App(KeyHandler, TurnMixin, ViewMixin):
         i, label = self.branch_menu[self.branch_sel]
         self.messages = self.messages[:i] + self.messages[i + 1:]
         self.db_sync()
+        self.ctx_used = 0  # reset: real token count is stale after the delete
         self.scroll = 0
         pts = user_points(self.messages)
         if len(pts) < 2:
