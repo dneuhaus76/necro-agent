@@ -51,14 +51,10 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-      - name: Update Docker Hub description
-        run: |
-          jq -n --arg desc "$(cat README.md)" '{full_description: $desc}' | \
-            curl -sf --retry 3 --retry-delay 2 --retry-all-errors -X PATCH \
-              -u "${{ vars.DOCKERHUB_USERNAME }}:${{ secrets.DOCKERHUB_TOKEN }}" \
-              -H "Content-Type: application/json" \
-              -d @- \
-              "https://hub.docker.com/v2/repositories/dneuhaus76/necro-agent/"
+      # NOTE: Docker Hub description is set manually in the web UI.
+      # The hub API (hub.docker.com/v2) rejects PAT auth, so a PATCH step
+      # would always fail with HTTP 401 and turn the job red after a
+      # successful push.
 
   notify:
     needs: [build]
