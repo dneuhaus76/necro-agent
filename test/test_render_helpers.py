@@ -98,12 +98,12 @@ def test_menu_block_selection_highlighted():
     assert "\x1b[0;1;" not in out[0] and "\x1b[0;1;" not in out[2]
 
 
-def test_menu_block_window_indicators():
-    """Items outside the 5-row window are marked with an up/down count."""
+def test_menu_block_no_window_indicators():
+    """Items outside the 5-row window are NOT marked (indicators removed)."""
     items = [f"Item{i}" for i in range(20)]
     out = menu_block(items, 10, 40)
-    assert "\u2191" in out[0]  # ↑ items before the window
-    assert "\u2193" in out[-1]  # ↓ items after the window
+    assert "\u2191" not in "".join(out)
+    assert "\u2193" not in "".join(out)
 
 
 def test_menu_block_selection_kept_visible():

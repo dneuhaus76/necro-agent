@@ -136,8 +136,8 @@ MENU_ROWS = 5  # dropdown height cap: the menu may never cover more than 5 rows
 
 def menu_block(items, sel, width):
     """Vertical dropdown menu: at most MENU_ROWS lines, a window around the
-    selection. '↑n'/'↓n' mark items outside the window; the selected row is
-    bold ACCENT with a '▸' marker. Returns one styled line per row."""
+    selection. The selected row is bold ACCENT with a '▸' marker. Returns one
+    styled line per row."""
     if not items:
         return []
     n = min(MENU_ROWS, len(items))
@@ -145,10 +145,6 @@ def menu_block(items, sel, width):
     lines = []
     for i in range(off, off + n):
         txt = ("▸ " if i == sel else "  ") + items[i]
-        if i == off and off:
-            txt = f"↑{off} " + txt
-        if i == off + n - 1 and off + n < len(items):
-            txt += f" ↓{len(items) - off - n}"
         txt = fit(txt, width)
         style = f"\x1b[0;1;{ACCENT}m" if i == sel else f"\x1b[0;{MUTED}m"
         lines.append(f"{style}{txt}{' ' * max(0, width - sw(txt))}\x1b[0m")
