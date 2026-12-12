@@ -9,12 +9,35 @@ from modules.io import tools
 from modules.core import supervisor
 # own subdir so the host only needs to mount /tmp/necro (not all of /tmp)
 PEER_DIR = Path(os.environ.get("NECRO_PEER_DIR", "/tmp/necro"))
-PEER_DIR.mkdir(parents=True, exist_ok=True)
-try:
-    PEER_DIR.chmod(0o700)  # discovery files are world-readable /tmp; restrict the dir itself
-except OSError:
-    pass  # not the owner (e.g. shared mount): best-effort only
-PEER_TURN_TIMEOUT_FALLBACK = 600  # s - used when the caller passes no value; cfg 'peer_turn_timeout_s' / env wins
+# Last-resort default only - settings SSOT (bootstrap.settings) is authoritative.
+DEFAULT_PEER_TURN_TIMEOUT_S = int(os.environ.get("NECRO_DEFAULT_PEER_TURN_TIMEOUT", "600"))
+
+
+def _ensure_peer_dir():
+    """Create and restrict PEER_DIR. Called from PeerAPI.__init__ only: module import must have no filesystem side effect."""
+    try:
+        # discovery files carry tokens on a world-readable /tmp; keep the dir private
+        PEER_DIR.mkdir(parents=True, exist_ok=True)
+        PEER_DIR.chmod(0o700)  # not the owner (shared mount): best-effort only below
+    except OSError as e:
+        print(f"necro: peer-dir-chmod ({type(e).__name__}: {e})", file=sys.stderr)
+
+
+def _peer_timeout_default():
+    """Default peer-turn timeout in seconds: settings SSOT first, module fallback second."""
+    try:
+        from modules.bootstrap import settings as _settings_mod
+        from pathlib import Path as _P
+        # __file__ is api.py (in modules/io/), so parents[2] would be wrong; use the repo root next to necro.py instead
+        sdir = _P(os.environ.get("NECRO_SCRIPT_DIR", str(_P(__file__).resolve().parents[3])))
+        return int(_settings_mod.build_settings(sdir).peer_turn_timeout_s)
+    except Exception as e:  # minimal env (tests): keep the standalone default
+        print(f"necro: timeout-default-fallback ({type(e).__name__}: {e})", file=sys.stderr)
+        return DEFAULT_PEER_TURN_TIMEOUT_S
+
+
+# backwards-compatible alias used by tests; live value resolved through _peer_timeout_default() at call time.
+PEER_TURN_TIMEOUT_FALLBACK = DEFAULT_PEER_TURN_TIMEOUT_S
 OWN_ID = None  # set by PeerAPI.__init__ - unique per instance, PID is not (containers share PIDs)
 _LIVE = weakref.WeakSet()  # running instances; close_all() stops what a test forgot
 def token_ok(headers, token):
@@ -42,6 +65,7 @@ _ALIVE_CACHE = {}  # {(ip, port): (alive, ts)} - peer_instances() runs 2-3x per 
                    # cross-container peer (2 s timeout each) added up to ~8-24 s of
                    # latency PER STEP with 4 peers. TTL cache like peer_busy().
 ALIVE_TTL = 5  # seconds - liveness is a hint, not a contract (same as PEER_BUSY_TTL)
+PEER_BUSY_WAIT_MAX_S = 30.0  # hard cap for waiting on a local turn to release busy (safety net; the event normally wakes us instantly)
 CACHE_MAX = 64  # bound memory: evict expired entries above this size
 def _evict_expired(cache: dict, ttl: float, now: float) -> None:
     """Drop expired entries when the cache grows past CACHE_MAX (bounded memory)."""
@@ -49,6 +73,14 @@ def _evict_expired(cache: dict, ttl: float, now: float) -> None:
         return
     for k in [k for k, (_, ts) in cache.items() if now - ts >= ttl]:
         del cache[k]
+def _evict_expired_floats(cache: dict, ttl: float, now: float) -> None:
+    """Same bounded-memory eviction as _evict_expired, but values are plain timestamps."""
+    if len(cache) >= CACHE_MAX:  # evict BEFORE insert so the map never grows past CACHE_MAX
+        for k in [k for k, ts in cache.items() if now - ts >= ttl]:
+            del cache[k]
+        while len(cache) >= CACHE_MAX:  # nothing expired? drop the oldest entry (bounds memory regardless of TTL)
+            oldest = min(cache, key=cache.get)
+            del cache[oldest]
 def _http_alive(ip, port, token, timeout=2):
     """Cross-container liveness: PID namespace differs, so use the HTTP health endpoint.
     Only SUCCESS is cached for ALIVE_TTL s; a failed check is NOT cached (see below)
@@ -71,7 +103,8 @@ def _http_alive(ip, port, token, timeout=2):
     # a failed check is NOT cached: the caller's grace-period logic (PEER_GRACE_PERIOD)
     # must see consecutive failures, and a transient blip must not stick for ALIVE_TTL
     return False
-_PEER_FAILURE_SINCE = {}  # {path_str: timestamp} - first-seen failure for grace period
+_PEER_FAILURE_SINCE = {}  # {path_str: timestamp} - first-seen failure for grace period; bounded via _evict_expired (same strategy as _ALIVE_CACHE) to prevent unbounded growth when many short-lived containers fail
+
 PEER_GRACE_PERIOD = 30  # seconds of consecutive failures before hard-unlinking a cross-container peer
 _LIST_CACHE = {"sig": None, "ts": 0.0, "out": []}
 LIST_TTL = 1.5  # seconds - peer_instances() runs 2-3x per step (~29 ms each with
@@ -126,6 +159,7 @@ def _peer_instances_scan():
                 key = str(f)
                 now = time.time()
                 since = _PEER_FAILURE_SINCE.get(key, now)
+                _evict_expired_floats(_PEER_FAILURE_SINCE, PEER_GRACE_PERIOD * 2, now)  # bounded growth: values are plain timestamps, not tuples -> use the float variant; entries older than 2x grace period get dropped (same strategy as _ALIVE_CACHE)
                 _PEER_FAILURE_SINCE[key] = since
                 if now - since > PEER_GRACE_PERIOD:
                     try:
@@ -179,7 +213,9 @@ def peer_busy(inst, timeout=1):
     if err is None:
         _PEER_BUSY[inst["id"]] = (busy, now)
         return busy
-    return c[0] if c is not None else None  # stale beats unknown
+    if c is not None:
+        _PEER_BUSY[inst["id"]] = (c[0], now)  # refresh ts on failure: stale status stays a hint for one more TTL window instead of vanishing to None mid-outage
+    return c[0] if c is not None else None
 # parent-child tree: claims keep the source from addressing a grandchild
 # directly. When my child X calls Y, X notifies me (its parent) via /api/claim
 # and I exclude Y from my peer list while Y's turn runs. Module-global (like
@@ -265,11 +301,10 @@ def peer_prompt(inst, task, timeout=None, hops=1, budget_left=None):
         # the caller aborts while the peer is still running the task (double
         # execution - the dedup key is process-local and cannot catch this).
         try:
-            timeout = int(inst.get("peer_turn_timeout_s", PEER_TURN_TIMEOUT_FALLBACK)) * 2 + 30
+            fb = int(inst.get("peer_turn_timeout_s", _peer_timeout_default())) * 2 + 30
         except (ValueError, TypeError):
-            timeout = PEER_TURN_TIMEOUT_FALLBACK * 2 + 30  # malformed value in the discovery file
-        if budget_left is not None:
-            timeout = min(timeout, budget_left + 30)  # the chain budget wins
+            fb = _peer_timeout_default() * 2 + 30  # malformed value in the discovery file -> settings SSOT
+        timeout = min(fb, budget_left + 30) if budget_left is not None else fb  # chain budget wins when set
     # cwd travels with the task: the peer resolves relative paths against its own
     # dir otherwise, and a silent wrong file is worse than a failed call
     body = {"task": task, "from": OWN_ID, "hops": hops, "cwd": os.getcwd()}
@@ -404,7 +439,7 @@ def peer_status_loop(app):
 
 
 class PeerAPI:
-    def __init__(self, app, host="127.0.0.1", port=0, peer_turn_timeout=PEER_TURN_TIMEOUT_FALLBACK,
+    def __init__(self, app, host="127.0.0.1", port=0, peer_turn_timeout=None,
                  model=None, url=None, tools_list=None):
         """host/port configurable: Docker needs 0.0.0.0 + a fixed, exposed port.
         peer_turn_timeout (s): max wall time of a peer turn (watchdog + HTTP waits).
@@ -416,10 +451,11 @@ class PeerAPI:
         self.tools_list = list(tools_list or [])
         global OWN_ID, PEER_CLAIM_TTL
         self.app = app
-        self.peer_turn_timeout = peer_turn_timeout
+        _ensure_peer_dir()  # import stays side-effect free; the instance owns directory creation
+        self.peer_turn_timeout = _peer_timeout_default() if peer_turn_timeout is None else peer_turn_timeout
         # claim backstop must outlive the longest peer turn (peer_turn_timeout) + queue wait,
         # else a live claim goes stale mid-flight (was hard-coded 900 s < 3600 s cfg)
-        PEER_CLAIM_TTL = max(PEER_CLAIM_TTL, peer_turn_timeout + 600)
+        PEER_CLAIM_TTL = max(PEER_CLAIM_TTL, self.peer_turn_timeout + 600)
         self.id = os.urandom(4).hex()
         OWN_ID = self.id  # self-identity for sibling filtering (PID is not unique across containers)
         self.token = os.urandom(12).hex()
@@ -483,8 +519,15 @@ class PeerAPI:
             # run at once and race on app.messages. The worker is the sole
             # consumer of the queue, so items are naturally processed one at a
             # time; no qsize() check needed (that would deadlock with 2+ items).
-            while self.app.busy:
-                time.sleep(0.2)
+            deadline = time.monotonic() + PEER_BUSY_WAIT_MAX_S
+            while getattr(self.app, "busy", False):
+                ev_free = getattr(self.app, "_free_event", None)
+                if ev_free is not None:  # event path: wake up as soon as the turn releases busy (instant reaction); timeout keeps a lost notification bounded
+                    ev_free.wait(min(0.2, max(0.01, deadline - time.monotonic())))
+                else:  # plain-attribute app in tests: keep polling so old fakes still work
+                    time.sleep(0.2)
+                if time.monotonic() > deadline:  # hard cap: a hung turn must not block the queue forever; its watchdog releases busy and wakes us anyway
+                    break
             # the task string carries the sibling context (includes [OWN_ID]).
             # peer_tag is the first token on line 1 for UI detection.
             self.app.add("user", f"{self.app.peer_tag} {task}")

@@ -6,6 +6,7 @@ bound by the composition root, so no module global is mutated at runtime)."""
 import hashlib, json, os, threading, time
 
 from modules.core import inference, supervisor
+from modules.ui.render import WARN  # SGR for soft warning lines (cfg 'colors' role "warn" applies)
 
 class TurnMixin:
     def _tg_mirror_chats(self, chat_id):
@@ -71,6 +72,9 @@ class TurnMixin:
                     self.stop.clear()  # a user abort of THIS turn must not kill the new one
                     t_steps = self.step  # trace this turn's step count (the new turn resets self.step)
                     self.busy = False  # submit() must start a new turn, not re-queue
+                    ev_free = getattr(self, "_free_event", None)
+                    if ev_free is not None:  # early-start path also releases busy - wake the peer worker here too
+                        ev_free.set()
                     if self._queued_block is not None:  # the prompt runs NOW, not "after the turn"
                         # same shape as the queued head line: marker + indented prompt body
                         self._queued_block.text = "(started early at the step boundary)\n  ↳ " + t
@@ -143,7 +147,7 @@ class TurnMixin:
                     if i % self.cfg.TG_MILESTONE_EVERY == self.cfg.TG_MILESTONE_EVERY - 1:  # progress milestone
                         tg_milestone += 1
                         self.tg.send(cid, f"⏳ milestone {tg_milestone}: step {i + 1}/{self.cfg.TURN_MAX_STEPS}")
-            self.add("info", f"max steps ({self.cfg.TURN_MAX_STEPS}) reached")
+            self.add("info", f"max steps ({self.cfg.TURN_MAX_STEPS}) reached", color=WARN)  # orange: limit hit, turn still ends cleanly
         except Exception as e:
             if self.stop.is_set():
                 # a watchdog timeout sets stop too - tell them apart so the
@@ -153,7 +157,10 @@ class TurnMixin:
             else:
                 err = f"{type(e).__name__}: {e}"
             self._last_turn_error = err  # abort reason for the peer reply (do_POST)
-            self.add("error", err)  # aborted gets the error colour, like an LLM connection failure
+            # watchdog timeout / user abort are soft warnings, not errors: orange.
+            # A real exception stays red (like an LLM connection failure).
+            wd = getattr(self, "_watchdog_fired", None) if self.stop.is_set() else None
+            self.add("error", err, color=WARN if wd is not None or self.stop.is_set() else None)
             for cid in mirror:  # a telegram user must not wait in silence after an abort
                 try:
                     self.tg.send(cid, f"❌ {err}")
@@ -182,6 +189,9 @@ class TurnMixin:
             # runs - its busy/step state must not be clobbered by this one
             if self.turns == t_turns + 1:  # no newer turn started while this one was winding down
                 self.busy, self.step = False, 0  # step reset (state leak: it would survive an aborted turn)
+                ev_free = getattr(self, "_free_event", None)
+                if ev_free is not None:  # wake _peer_worker immediately instead of its poll interval
+                    ev_free.set()
             self.dirty, self.tab_hint, self.menu = True, "", None  # queued prompt: hint goes away
             if self._queued:  # queued prompt: runs right after this turn
                 self._queued = False

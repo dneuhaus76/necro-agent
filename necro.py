@@ -359,6 +359,8 @@ class App(KeyHandler, TurnMixin, ViewMixin):
         # cfg 'show_thinking'/'show_tools'/'show_edits' set the startup default for the ^t/^o/^x toggles
         self.think = bool(CFG.get("show_thinking", True))
         self.busy, self.quit, self.dirty = False, False, True
+        # _peer_worker waits on this instead of polling; turn()'s finally sets it when busy clears (threading.Event is safe for repeated set/clear)
+        self._free_event = threading.Event()
         self.step = 0  # current agent step of the running turn (shown in the header, right)
         self.turns = 0  # turns since session start / /clear (per-session cap)
         self.tab_hint, self._tab_cands, self._tab_i = "", None, 0  # TAB completion state

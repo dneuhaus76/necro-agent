@@ -98,10 +98,13 @@ class KeyHandler:
             return False
         item = self.menu[self.menu_sel]
         start, word = word_bounds(self.buf, self.cur)
-        if word.startswith(("/", "@")):  # command / skill: trailing space keeps typing flowing
+        if word.startswith("@") or (word.startswith("/") and word.count("/") == 1):
+            # command / skill: trailing space keeps typing flowing. Only a single-slash
+            # word is an internal command - '/home/doc' is a path and must keep its prefix.
             full, extra = item, " "
-        else:  # file name: a directory gets a trailing '/', like single-candidate TAB
-            full = item
+        else:  # file name: keep the typed directory part ('/home/', 'sub/'), like tab_complete()
+            typed_dir = word[:word.rfind("/") + 1] if "/" in word else ""
+            full = typed_dir + item
             extra = "/" if os.path.isdir(os.path.join(os.path.dirname(word) or ".", item)) else ""
         self.buf = self.buf[:start] + full + extra + self.buf[self.cur:]
         self.cur = start + len(full) + len(extra)

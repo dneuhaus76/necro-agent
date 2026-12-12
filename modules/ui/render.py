@@ -12,15 +12,19 @@ def bg(role):
     return "48;5;%d" % _PAL[role]
 # named SGR constants, one per role that the UI code uses directly
 USER, TEXT, ACCENT, MUTED, ERROR = (fg(r) for r in ("user", "text", "accent", "muted", "error"))
+WARN = fg("warn")  # soft warning lines (watchdog abort, max steps) - cfg 'colors' override applies
+QUEUED = fg("queued")  # queued-prompt head line + body - subtle brown, cfg 'colors' override applies
 TELEGRAM = fg("telegram")  # telegram info line
 _EDIT_DEL = ";" + fg("edit_text") + ";" + bg("edit_del_bg")  # text on removed lines
 _EDIT_ADD = ";" + fg("edit_text") + ";" + bg("edit_add_bg")  # text on added lines
 _CODE = ";" + fg("code_text") + ";" + bg("panel_bg")  # code block style
 def set_palette(p):
     """rebuild the SGR constants from an effective palette (cfg 'colors')."""
-    global USER, TEXT, ACCENT, MUTED, ERROR, TELEGRAM, _EDIT_DEL, _EDIT_ADD, _CODE
+    global USER, TEXT, ACCENT, MUTED, ERROR, WARN, QUEUED, TELEGRAM, _EDIT_DEL, _EDIT_ADD, _CODE
     _PAL.update(p)
     USER, TEXT, ACCENT, MUTED, ERROR = (fg(r) for r in ("user", "text", "accent", "muted", "error"))
+    WARN = fg("warn")
+    QUEUED = fg("queued")
     TELEGRAM = fg("telegram")
     _EDIT_DEL = ";" + fg("edit_text") + ";" + bg("edit_del_bg")
     _EDIT_ADD = ";" + fg("edit_text") + ";" + bg("edit_add_bg")

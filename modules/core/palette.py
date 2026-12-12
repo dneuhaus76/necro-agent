@@ -14,6 +14,8 @@ PALETTE = {
     "accent": 106,     # header title, emblem, important tool heads, online swarm
     "muted": 240,      # think/tool detail lines, separators, secondary text
     "error": 167,      # error blocks and error text
+    "warn": 214,       # soft warnings: turn aborted by watchdog/stop, max steps reached (orange)
+    "queued": 137,     # queued-prompt head line + body ("⏳ queued" / "  ↳ ...") - subtle brown
     "telegram": 38,    # telegram info line
     "panel_bg": 236,   # background of header, status line and code blocks
     "panel_text": 255, # header and cwd text on the panel
@@ -30,6 +32,8 @@ ROLE_DOC = {
     "accent": "header title, emblem, important tool heads, online swarm",
     "muted": "think/tool detail lines, separators, secondary text",
     "error": "error blocks and error text",
+    "warn": "soft warning lines: turn aborted by watchdog/stop, max steps reached (orange)",
+    "queued": "queued-prompt head line and body ('⏳ queued' / '  ↳ ...'), subtle brown",
     "telegram": "telegram info line",
     "panel_bg": "background of header, status line and code blocks",
     "panel_text": "header and cwd text on the panel",

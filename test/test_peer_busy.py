@@ -131,7 +131,7 @@ def test_peer_prompt_uses_peers_own_timeout(api, monkeypatch):
 
 def test_peer_prompt_malformed_discovery_falls_back(api, monkeypatch):
     """a broken peer_turn_timeout in the discovery file must not crash the
-    caller - it falls back to the local PEER_TURN_TIMEOUT_FALLBACK (* 2 + 30 s)."""
+    caller - it falls back to the settings SSOT via _peer_timeout_default() (* 2 + 30 s)."""
     api_mod, p, app = api
     d = json.loads(p.path.read_text())
     d["peer_turn_timeout_s"] = "not-a-number"
@@ -146,7 +146,7 @@ def test_peer_prompt_malformed_discovery_falls_back(api, monkeypatch):
     monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
     inst = json.loads(p.path.read_text())
     api_mod.peer_prompt(inst, "task")  # must not raise
-    assert captured["timeout"] == api_mod.PEER_TURN_TIMEOUT_FALLBACK * 2 + 30
+    assert captured["timeout"] == api_mod._peer_timeout_default() * 2 + 30
 
 
 def test_discovery_write_is_atomic(api):

@@ -4,7 +4,7 @@ Pure text helpers live in modules/ui/render.py - this module adds the App state
 the values necro.py owns are read from self.cfg (SSOT stays in necro.py)."""
 import bisect, os, shutil, subprocess, time
 from modules.ui import render as _render
-from modules.ui.render import (USER, TEXT, MUTED, ERROR, TELEGRAM, ACCENT,
+from modules.ui.render import (USER, TEXT, MUTED, ERROR, WARN, QUEUED, TELEGRAM, ACCENT,
                                cw, sw, clean, chunks, fit, emit, wrap_segs, md_lines, menu_block,
                                is_err)
 
@@ -31,11 +31,11 @@ class ViewMixin:
             lines_t = t.split("\n")
             is_peer = lines_t[0].startswith(self.cfg.PEER_TAG)
             is_tg = lines_t[0].startswith("[telegram")
-            is_queued = lines_t[0].startswith(self.cfg.QUEUED_TAG)  # queued head line: no prompt marker, muted
+            is_queued = lines_t[0].startswith(self.cfg.QUEUED_TAG)  # queued head line: no prompt marker, subtle brown (palette 'queued')
             for n, ln in enumerate(lines_t):
                 for j, seg in enumerate(wrap_segs([(ln, "")], w - 2)):
                     sym = "" if (n == j == 0 and (is_peer or is_queued)) else (f"\x1b[0;1;m{self.cfg.MARK_USER} " if n == j == 0 else "  ")
-                    base = ACCENT if is_peer else (TELEGRAM if is_tg else (MUTED if is_queued else USER))
+                    base = ACCENT if is_peer else (TELEGRAM if is_tg else (QUEUED if is_queued else USER))
                     sym_s = f"\x1b[0;{base}m{sym}\x1b[0m" if sym.strip() else sym
                     L.append(sym_s + emit(seg, base))
         elif k == "agent":

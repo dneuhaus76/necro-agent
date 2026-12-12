@@ -1,4 +1,4 @@
-"""queued prompt format: head line '⏳ queued' (MUTED, no prompt marker) +
+"""queued prompt format: head line '⏳ queued' (subtle brown, no prompt marker) +
 indented body '  ↳ <text>'. The head line is built from the SSOT
 (palette.EMOJI['queued']) via necro.QUEUED_TAG - the same override path as
 every other tool head (cfg 'tool_emoji')."""
@@ -39,13 +39,13 @@ def test_queued_block_format(env):
     assert lines[1].startswith("  ↳ do something")
 
 
-def test_queued_head_line_is_muted(env):
-    """The head line carries the MUTED color code, not the USER color."""
+def test_queued_head_line_is_brown(env):
+    """The head line carries the QUEUED color code (subtle brown), not USER."""
     app = _app(env)
-    from modules.ui.render import MUTED, USER
+    from modules.ui.render import MUTED, QUEUED, USER
     text = f"{env.QUEUED_TAG}\n  ↳ do something"
     lines = app.render(env.Block("user", text), 80)
-    assert f"\x1b[0;{MUTED}m" in lines[0]
+    assert f"\x1b[0;{QUEUED}m" in lines[0]
     assert f"\x1b[0;{USER}m" not in lines[0]
 
 

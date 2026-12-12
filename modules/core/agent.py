@@ -7,6 +7,7 @@ construction so this module has no import dependency on necro.py."""
 import hashlib
 import json
 import os
+import http.client
 import re
 import threading
 import time
@@ -227,7 +228,10 @@ class Agent:
         sysp = self._worker_prompt(ag["model"], tl)
         try:
             return self._agent_loop(sysp, task, ag["url"], ag["model"], log, blk, tools=tl)
-        except Exception as e:
+        except (ReplyError, OSError, http.client.HTTPException) as e:
+            # narrow catch on purpose: unreachable-server errors fall back locally;
+            # programming errors (KeyError, TypeError, ...) must propagate - a silent
+            # local answer would hide the bug. RuntimeError("aborted") is covered by stop.is_set() above and propagates.
             if self.app.stop.is_set():  # user abort: no fallback, turn ends
                 raise
             # the fallback loop runs at the SAME nesting depth as the failed
@@ -297,7 +301,19 @@ class Agent:
                 raise RuntimeError("aborted")
             if blk is not None:  # live progress in the block header
                 self.app.set_head(blk, progress_head(ag["model"], round_ + 1, 4, 0, kind="consult"))
-            text = self.complete(remote, ag["url"], ag["model"]) or ""
+            try:
+                text = self.complete(remote, ag["url"], ag["model"]) or ""
+            except (OSError, http.client.HTTPException) as e:
+                # narrow catch on purpose: only unreachable-server errors fall back locally.
+                # ReplyError and programming errors must propagate - a silent local answer would hide them.
+                if self.app.stop.is_set():  # user abort: no fallback, turn ends
+                    raise
+                log(f"[{ag['model']}] unreachable ({type(e).__name__}: {e}) - local answer")
+                try:
+                    return "[local fallback - consulted model unreachable] " + (self.complete(local) or "")
+                except Exception as fe:  # whole backend down: marker instead of a crash
+                    log(f"local fallback also failed ({type(fe).__name__}: {fe})")
+                    return "[local fallback - consulted model unreachable]"
             log(f"[{ag['model']}] {text}")
             if not text.strip():  # empty reply: an error, not a silent empty answer
                 raise ReplyError(f"consult: {ag['model']} returned an empty reply")
@@ -377,7 +393,7 @@ class Agent:
             # (json.dumps once - it is the expensive part on large contexts)
             est_after = len(json.dumps(m, ensure_ascii=False)) // 3
             if not force and under_after_trim(used, est_before, est_after, app.ctx):
-                msg = f"compacting context ({n} tool results trimmed) …"
+                msg = f"compacting context ({n} tool results trimmed) ..."
                 app.add("info", msg)
                 return msg
         cut = max(1, len(m) - 6)
@@ -385,7 +401,7 @@ class Agent:
             cut -= 1
         if cut <= 1:  # nothing left to summarise (only system + a few recent messages)
             return ""
-        app.add("info", "compacting context …")
+        app.add("info", "compacting context ...")
         text = json.dumps(m[1:cut], ensure_ascii=False)[-int(app.ctx * 2.5):]
         # recall-augmented summary: pull the most relevant PAST-session lines
         # (FTS5, bm25-ranked) for the topics of the messages being summarised.
@@ -669,7 +685,8 @@ class Agent:
             try:
                 res = self.delegate(ag, task, blk, depth=self._cur_depth + 1)
                 return f"[fell back from {origin} to delegate '{ag['model']}'\n" + str(res)
-            except Exception as e:
+            except (ReplyError, OSError, http.client.HTTPException) as e:
+                # narrow catch: unreachable-server errors skip to the next agent; programming errors propagate (a silent fallback would hide the bug)
                 log(f"[fallback {origin} -> delegate] '{ag['model']}' failed ({type(e).__name__}: {e})")
                 continue
         # try consult: pick the first online swarm agent
@@ -683,7 +700,8 @@ class Agent:
             try:
                 res = self.consult(ag, task, blk)
                 return f"[fell back from {origin} to consult '{ag['model']}'\n" + str(res)
-            except Exception as e:
+            except (ReplyError, OSError, http.client.HTTPException) as e:
+                # narrow catch: unreachable-server errors skip to the next agent; programming errors propagate (a silent fallback would hide the bug)
                 log(f"[fallback {origin} -> consult] '{ag['model']}' failed ({type(e).__name__}: {e})")
                 continue
         return None
@@ -749,7 +767,7 @@ class Agent:
         # in parallel; the second one waits on the first instead of re-firing.
         # role prefix - the sibling knows who its parent is and that it
         # must not peer back (the parent is blocked waiting for its answer).
-        task = (f"You are sibling of [{OWN_ID}] – don't peer back.\n\n{a['task']}")
+        task = (f"You are sibling of [{OWN_ID}] -- don't peer back.\n\n{a['task']}")
         key = (p["id"], hashlib.sha1(task.encode()).hexdigest())
         try:
             res, is_runner = _peer_call_dedup(self._peer_inflight, self._peer_inflight_guard, key, lambda: peer_prompt(p, task, hops=hops, budget_left=budget))
@@ -799,6 +817,9 @@ class Agent:
         "read_file": ("path",), "write_file": ("path", "content"),
         "edit_file": ("path", "old", "new"), "look": ("path",),
         "delegate": ("model", "task"), "consult": ("model", "question"),
+        # peer: a task-less call would fire an HTTP request with empty text -
+        # the guard returns a precise error string instead (same contract as delegate)
+        "peer": ("task",),
     }
 
     @classmethod
@@ -888,7 +909,7 @@ class Agent:
             self.app.append(blk, "\n" + res)
         if len(res) > tools.CONTENT_CAP + 100:  # +100 tolerance for tool-specific markers (read_file continuation)
             half = tools.CONTENT_CAP // 2
-            res = res[:half] + "\n…[truncated]…\n" + res[-half:]
+            res = res[:half] + "\n...[truncated]...\n" + res[-half:]
         return c, res, ms
 
     def run_calls(self, calls):
