@@ -105,12 +105,15 @@ class ViewMixin:
         return L
     def input_lines(self, spin, W):
         """The input as wrapped plain lines (pi-style: wrap at the right edge instead
-        of a one-line scrolling window). Spinner frame while busy, '›' otherwise
-        (same width, no cursor jump); marker and text share USER so the prompt
-        does not change color once the user starts typing.
+        of a one-line scrolling window). Spinner frame while busy, '›' otherwise.
+        While a dropdown menu is open, the prompt line mirrors the selected entry
+        ('menu_echo') so it changes with ↑/↓ selection; typed text still shows as-is.
         Returns (lines, cur_row, cur_col): wrapped lines, and the 0-based row /
         1-based col of the cursor within them."""
-        text = (spin if self.busy else self.cfg.MARK_USER) + " " + self.buf.replace("\n", "↵")
+        echo = getattr(self, "menu_echo", None) or "" if self.menu else "\x00"
+        show_buf = not self.menu or (self.cur == len(self.buf) and self.buf.startswith(echo))
+        text = ((spin if self.busy else "" if self.menu else self.cfg.MARK_USER) + " "
+                + (self.buf.replace("\n", "↵") if show_buf else echo)) .replace("\n", "↵")
         width, lines, starts, s0, n = W - 1, [], [0], 0, 0
         for i, ch in enumerate(text):
             c = cw(ch)
@@ -118,7 +121,7 @@ class ViewMixin:
                 lines.append(text[s0:i]); starts.append(i); s0, n = i, 0
             n += c
         lines.append(text[s0:])
-        ci = self.cur + 2  # cursor char index in text (prompt + space prefix)
+        ci = self.cur + (2 if show_buf else 1)  # no '›' marker while echoing a bare word
         row = max(bisect.bisect_right(starts, ci) - 1, 0)
         return lines, row, 1 + sw(text[starts[row]:ci])
     def draw(self, spin_only=False):
@@ -141,7 +144,7 @@ class ViewMixin:
         n_menu = len(menu_rows)
         # dropdown menu (TAB candidates, '@' skills): opens BELOW the input line,
         # at most 5 rows - it takes room from the content area like the /branch menu
-        pm_rows = _render.menu_block(self.menu, self.menu_sel, W) if self.menu else []
+        pm_rows = _render.menu_block(self.menu, self.menu_sel, W, app=self) if self.menu else []
         n_pm = len(pm_rows)
         # 2 header lines + 1 separator + footer (hint/sep/input x n_in/menu/sep/cwd/status)
         ch = max(H - 9 - (n_in - 1) - n_menu - n_pm, 1)  # wrapped input + menu take room from the content

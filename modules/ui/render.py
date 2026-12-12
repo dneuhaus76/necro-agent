@@ -134,9 +134,10 @@ def wrap_segs(segs, width):
     return lines
 MENU_ROWS = 5  # dropdown height cap: the menu may never cover more than 5 rows
 
-def menu_block(items, sel, width):
+def menu_block(items, sel, width, app=None):
     """Vertical dropdown menu: at most MENU_ROWS lines, a window around the
-    selection. The selected row is bold ACCENT with a '▸' marker. Returns one
+    selection. The selected row is bold ACCENT with a '▸' marker; it also sets
+    app.menu_echo (the bare word) so the prompt line can mirror it. Returns one
     styled line per row."""
     if not items:
         return []
@@ -145,6 +146,13 @@ def menu_block(items, sel, width):
     lines = []
     for i in range(off, off + n):
         txt = ("▸ " if i == sel else "  ") + items[i]
+        # while a dropdown is open the prompt line echoes only its first word;
+        # app.menu_echo mirrors what Enter/TAB would insert ('/branch', '@skill')
+        if i == sel and app is not None:
+            try:
+                app.menu_echo = items[i].split()[0]
+            except Exception:
+                pass
         txt = fit(txt, width)
         style = f"\x1b[0;1;{ACCENT}m" if i == sel else f"\x1b[0;{MUTED}m"
         lines.append(f"{style}{txt}{' ' * max(0, width - sw(txt))}\x1b[0m")

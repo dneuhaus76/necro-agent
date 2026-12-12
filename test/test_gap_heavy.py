@@ -179,6 +179,7 @@ class StubView:
         self.busy = False
         self.buf = "hello"
         self.cur = 5
+        self.menu = None
         self.cfg = type("Cfg", (), {"MARK_USER": "›", "SPINNER": "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"})()
 
 def test_build_empty():
