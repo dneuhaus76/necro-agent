@@ -12,7 +12,6 @@ import threading
 import time
 import urllib.request
 
-
 # ---------------------------------------------------------------------------
 # do_POST level: the parent-facing result string
 # ---------------------------------------------------------------------------
@@ -35,7 +34,6 @@ class FakeApp:
 
     def add(self, kind, text="", color=None):
         self.messages.append({"role": kind, "content": text})
-        return None
 
     def db_sync(self):
         pass
@@ -65,7 +63,7 @@ def _fixture(tmp_path, monkeypatch):
 def _post(p, task, timeout=10):
     req = urllib.request.Request(
         f"http://127.0.0.1:{p.port}/api/prompt",
-        json.dumps({"task": task, "from": "other"}).encode(),
+        json.dumps({"task": task, "from": "other", "budget_left": 600}).encode(),
         {"Content-Type": "application/json", "X-Necro-Token": p.token})
     with urllib.request.urlopen(req, timeout=timeout) as r:
         return r.status, json.loads(r.read())

@@ -117,16 +117,19 @@ def _agent(base):
 
 
 def test_consult_missing_message_is_error_pointer_not_traceback(reply_server):
-    """The observed crash: a reply body without message -> precise error, no TypeError."""
+    """The observed crash: a reply body without message -> precise error, no TypeError.
+    Since bug-4 fix (2026-12-12) _tool_consult catches ANY error from the local
+    fallback and returns the labelled marker instead of letting it escape."""
     reply_server["name"] = "null_message"
     ag, app = _agent(reply_server["base"]), None
     with pytest.raises(ReplyError) as ei:
         ag.consult({"url": reply_server["base"], "model": "m"}, "frage")
     assert "message" in str(ei.value)
-    # through run_tool it becomes a defined error string (the model sees it, no traceback)
+    # through run_tool the local fallback takes over; it fails too (same server),
+    # so a defined marker string comes back - never a TypeError traceback
     out = ag.run_tool({"name": "consult", "args": json.dumps({"model": "m", "question": "q"})})
-    assert out.startswith("error: ReplyError: ") and "message" in out
-    assert "TypeError" not in out
+    assert "[local fallback - consulted model unreachable]" in out
+    assert "TypeError" not in out and "Traceback" not in out
 
 
 def test_consult_empty_reply_is_reported(reply_server):
@@ -146,6 +149,7 @@ def test_consult_ok_still_works(reply_server):
 def test_peer_prompt_malformed_reply(monkeypatch):
     """A peer answering with a body without 'result' must not raise KeyError."""
     import io
+
     from modules.io import api
 
     class FakeResp(io.BytesIO):

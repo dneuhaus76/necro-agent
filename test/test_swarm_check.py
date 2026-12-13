@@ -6,8 +6,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
-import modules.io.swarm as swarm
-from modules.io.swarm import check_once, CHECK_ATTEMPTS
+from modules.io import swarm
+from modules.io.swarm import CHECK_ATTEMPTS, check_once
 
 
 @pytest.fixture(autouse=True)

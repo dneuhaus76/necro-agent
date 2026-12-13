@@ -1,10 +1,8 @@
 """Final gap closure: probe.has_details (top-level) + swarm.check_loop (infinite, tested via mock).
 All other remaining gaps are nested closures (not importable, exercised indirectly)."""
-import pytest
 
 from modules.core import probe
 from modules.io import swarm
-
 
 # ---- probe.has_details ----
 
@@ -88,7 +86,7 @@ def test_check_once_transient_recovery(monkeypatch):
         attempts.append(1)
         if len(attempts) == 1:
             raise ConnectionError("transient blip")
-        return None  # second attempt succeeds
+        # second attempt succeeds
     monkeypatch.setattr(swarm, "_probe", fake_probe)
     import modules.core.inference as inf
     monkeypatch.setattr(inf, "token_for", lambda url, auth=None: "")
@@ -101,7 +99,6 @@ def test_check_once_transient_recovery(monkeypatch):
 
 def test_check_loop_bad_env_delay(monkeypatch):
     """A bad NECRO_SWARM_CHECK env value must not kill the loop (falls back to default)."""
-    import os
     class StopLoop(Exception):
         pass
 

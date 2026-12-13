@@ -3,7 +3,7 @@ local answers are cut to CONSULT_TRIM before being appended, so the context does
 not grow linearly with the number of rounds. The returned final answer stays full."""
 import threading
 
-from modules.core.agent import Agent, CONSULT_TRIM
+from modules.core.agent import CONSULT_TRIM, Agent
 
 
 class FakeApp:

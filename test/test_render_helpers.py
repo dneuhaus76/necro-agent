@@ -1,9 +1,10 @@
 """Tests for modules/ui/render.py – pure helper functions (cw, fit, cut_segs, menu_block)."""
-import sys, os
+import os
+import sys
+
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "modules"))
 
-from ui.render import cw, sw, fit, cut_segs, menu_block
-
+from ui.render import cut_segs, cw, fit, menu_block, sw
 
 # --- cw: character width ---
 

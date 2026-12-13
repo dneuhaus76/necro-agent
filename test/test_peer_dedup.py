@@ -4,16 +4,13 @@
 + same task) is waited on, not re-fired."""
 import threading
 
-import pytest
-
-
 # no autouse fixture needed: dedup state is per-instance (Agent._peer_inflight),
 # each test creates its own agent so there is no cross-test contamination.
 
 
 def _mk_agent(monkeypatch, inst):
-    from modules.io import api as api_mod
     from modules.core import agent as agent_mod
+    from modules.io import api as api_mod
 
     class FakeApp:
         lock = threading.RLock()
@@ -23,7 +20,6 @@ def _mk_agent(monkeypatch, inst):
 
         def add(self, kind, text="", color=None):
             self.messages.append({"role": kind, "content": text})
-            return None
 
         def set_head(self, b, head):
             pass

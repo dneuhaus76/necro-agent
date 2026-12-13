@@ -246,45 +246,9 @@ to sub-agents for parallel decomposition. Nesting is explicitly capped by
 
 ## How the pieces connect
 
-Two diagrams, one picture each. Full explanation in
+Explanation in
 [`_docs/architecture.md`](_docs/architecture.md).
 
-**A local session that reaches out:**
-
-```mermaid
-flowchart TD
-    A["NECRO A<br/>App + Agent<br/>main session"] -->|"model emits a tool call"| T{"which tool"}
-    T -->|peer| P["tool: peer<br/>only when remote=on"]
-    T -->|"delegate / consult"| S["tool: delegate<br/>tool: consult"]
-    P -->|"discovery: /tmp/necro/*.json"| Q["sibling NECRO B<br/>PeerAPI"]
-    Q -->|"POST /api/prompt"| R["B: peer queue<br/>busy = queue, no 409"]
-    R --> U["B: own turn<br/>own model, own UI,<br/>own context, own tools"]
-    U -->|"final reply"| A
-    S -->|"cfg swarm list<br/>read only when remote=on"| M["agent server<br/>Ornith / Qwen / ..."]
-    M -->|delegate| D["own tool loop<br/>bash, read_file<br/>in A's container"]
-    M -->|consult| C["Q and A, no tools<br/>max 3 follow-ups"]
-```
-
-**The same, started from your phone:**
-
-```mermaid
-flowchart TD
-    U["Telegram app"] --> API["Bot API<br/>cloud"]
-    API -->|"long poll getUpdates<br/>backoff 6..60 s"| LOOP["tg.py _loop"]
-    LOOP --> ROUTE{"_route<br/>chat_id whitelisted?"}
-    ROUTE -->|no| STR["stranger queue<br/>alert, no turn"]
-    ROUTE -->|yes| SUB["necro.py tg_submit"]
-    SUB -->|"/stop /status /new /model /help"| NOW["answered at once"]
-    SUB -->|"any other text"| TURN["turn in NECRO<br/>same path as a typed prompt"]
-    TURN --> PEER["peer to sibling NECRO B"]
-    TURN --> SW["delegate / consult<br/>to a swarm model"]
-    PEER --> REPLY["final reply"]
-    SW --> REPLY
-    REPLY --> SEND["tg.send chat_id<br/>typing indicator,<br/>milestone every 20 steps"]
-```
-
-Below `turn`, the second diagram is the first one. The origin of a prompt changes
-only who starts the turn and where the reply goes.
 
 ---
 

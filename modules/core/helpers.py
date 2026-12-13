@@ -4,14 +4,15 @@ Extracted from agent.py so the Agent class keeps one responsibility:
 orchestration of a turn (tool loop, delegation, peer routing)."""
 import http.client
 import json
-import sys
 import threading
-import time
 
-# re-exported for backward compat: tests patch agent_mod.RETRY_MAX_WAIT and the
-# retry loop reads it through _self (sys.modules lookup) at call time
-RETRY_ATTEMPTS = 8
-RETRY_MAX_WAIT = 10
+# Patch-target note for tests: retry_call() reads time and these two constants from
+# THIS module at call time (via a lazy import of modules.core.agent, which re-exports
+# them). Monkeypatching agent_mod.RETRY_MAX_WAIT alone has no effect - patch helpers'
+# own attribute instead. The sys.modules-style indirection exists so the retry loop can
+# be driven with a fake clock in tests without importing necro.py at module load time.
+RETRY_ATTEMPTS = 8  # max model requests before giving up (tests may monkeypatch this)
+RETRY_MAX_WAIT = 10  # cap of exponential backoff, seconds (tests may monkeypatch this)
 # max model requests inside one sub-agent (delegate) loop
 DELEG_STEPS = 10
 # Transient error types worth retrying. Everything else (TypeError, KeyError,
@@ -118,9 +119,13 @@ def retry_call(fn, app, what="API"):
     patch them (the agent module patches its own time reference).
     RETRY_MAX_WAIT/RETRY_ATTEMPTS are read from the helpers module at call
     time so tests can monkeypatch them."""
-    from modules.core import agent as _am  # lazy: agent imports this module at load time
+    from modules.core import (
+        agent as _am,  # lazy: agent imports this module at load time
+    )
     t = _am.time
-    max_wait, attempts_max = _am.RETRY_MAX_WAIT, _am.RETRY_ATTEMPTS
+    # Read constants through the agent module: tests patch them there and here.
+    max_wait = getattr(_am, "RETRY_MAX_WAIT", RETRY_MAX_WAIT)
+    attempts_max = getattr(_am, "RETRY_ATTEMPTS", RETRY_ATTEMPTS)
     for attempt in range(attempts_max):
         try:
             return fn()

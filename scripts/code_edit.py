@@ -17,7 +17,8 @@ def imports_sort(path):
     Only plain 'import x' / 'from x import y' lines at column 0 are touched;
     comments and blank lines inside the block are kept with their import."""
     try:
-        src = open(path, encoding="utf-8").read()
+        with open(path, encoding="utf-8") as f:
+            src = f.read()
     except OSError as e:
         return {"ok": False, "error": str(e)}
     lines = src.splitlines(keepends=True)
@@ -56,7 +57,8 @@ def imports_sort(path):
     for (i, _), new_ln in zip([b for b in block], ordered):
         lines[i] = new_ln
     try:
-        open(path, "w", encoding="utf-8").write("".join(lines))
+        with open(path, "w", encoding="utf-8") as f:
+            f.write("".join(lines))
     except OSError as e:
         return {"ok": False, "error": str(e)}
     return {"ok": True, "file": path, "imports_sorted": len(block)}
@@ -65,20 +67,23 @@ def imports_sort(path):
 def placeholder(path, template_path):
     """Replace {{KEY}} placeholders in PATH with values from a JSON template file."""
     try:
-        src = open(path, encoding="utf-8").read()
-        tpl = json.loads(open(template_path, encoding="utf-8").read())
+        with open(path, encoding="utf-8") as f:
+            src = f.read()
+        with open(template_path, encoding="utf-8") as f:
+            tpl = json.loads(f.read())
     except (OSError, ValueError) as e:
         return {"ok": False, "error": str(e)}
     if not isinstance(tpl, dict):
         return {"ok": False, "error": "template must be a JSON object"}
     count = 0
     for k, v in tpl.items():
-        new = src.replace("{{" + k + "}}", str(v))
-        if new != src:
-            count += new.count(str(v)) and 1 or 0
-            src = new
+        occurrences = src.count("{{" + k + "}}")
+        if occurrences:
+            count += occurrences  # real occurrence count (a value may appear several times)
+            src = src.replace("{{" + k + "}}", str(v))
     try:
-        open(path, "w", encoding="utf-8").write(src)
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(src)
     except OSError as e:
         return {"ok": False, "error": str(e)}
     leftover = re.findall(r"\{\{(\w+)\}\}", src)

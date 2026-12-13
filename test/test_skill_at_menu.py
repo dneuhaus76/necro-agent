@@ -3,9 +3,6 @@
 Covers: row parsing (name + path), header/prose skip, dedup, missing file,
 and the '@' expansion contract (submit turns '@name' into a load instruction).
 """
-import importlib
-import sys
-import types
 
 from modules.ui import subagent
 

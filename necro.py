@@ -1,15 +1,45 @@
 #!/usr/bin/env python3
 """NECRO - minimal terminal agent harness (Python 3 stdlib only, Debian 13)."""
-import codecs, functools, json, operator, os, re, select, signal, socket
-import sys, termios, threading, time, tty
+import codecs
+import functools
+import json
+import os
+import re
+import select
+import signal
+import socket
+import sys
+import termios
+import threading
+import time
+import tty
 from pathlib import Path
 from types import SimpleNamespace
+
 _SCRIPT_DIR = Path(__file__).resolve().parent
-from modules.bootstrap.config import (  # noqa: E402
-    load_cfg as _load_cfg, int_setting as _int_setting, flag_setting as _flag_setting,
-    cap_key as _cap_key, cap as _cap, num, read_version as _read_version_file, db_path,
+from modules.bootstrap.config import (
+    cap as _cap,
 )
-from modules.bootstrap.settings import build_settings as _build_settings  # noqa: E402
+from modules.bootstrap.config import (
+    cap_key as _cap_key,
+)
+from modules.bootstrap.config import (
+    db_path,
+    num,
+)
+from modules.bootstrap.config import (
+    flag_setting as _flag_setting,
+)
+from modules.bootstrap.config import (
+    int_setting as _int_setting,
+)
+from modules.bootstrap.config import (
+    load_cfg as _load_cfg,
+)
+from modules.bootstrap.config import (
+    read_version as _read_version_file,
+)
+from modules.bootstrap.settings import build_settings as _build_settings
 
 VERSION = _read_version_file(_SCRIPT_DIR)  # format: MAJOR.MINOR.PATCH (PATCH 3-stellig, 0-gepaddet)
 CFG_PATH, CFG = _load_cfg(_SCRIPT_DIR)
@@ -25,10 +55,14 @@ def _flag(env, cfg_key, default):
     return _flag_setting(env, cfg_key, default, CFG)
 # config validation - warn at startup: a typo in 'base_url' silently falls back
 # to the default, and the wrong server is hard to debug
-from modules.core.config import validate as cfg_validate  # noqa: E402
 from modules.core import supervisor  # named, tracked background threads (one point)
-for _issue in cfg_validate(CFG):
-    print(f"necro: config: {_issue}", file=sys.stderr)
+from modules.core.config import validate as cfg_validate
+
+try:  # a raising validator must not kill startup: warn and continue with defaults
+    for _issue in cfg_validate(CFG):
+        print(f"necro: config: {_issue}", file=sys.stderr)
+except Exception as e:
+    print(f"necro: config validation failed: {type(e).__name__}: {e}", file=sys.stderr)
 
 _SETTINGS = _build_settings(_SCRIPT_DIR)
 BASE_URL = _SETTINGS.base_url
@@ -75,8 +109,14 @@ SUBAGENT_MAX_DEPTH = _SETTINGS.subagent_max_depth
 MAX_OUTPUT_TOKENS = _SETTINGS.max_output_tokens
 REMOTE_CFG = _SETTINGS.remote_cfg  # swarm resolution uses the original value (PEER_API adds no swarm)
 # Telegram command vocabulary (one module: list, /help text, typo check)
-from modules.ui.telegram_dispatch import (tg_command, TG_COMMAND_SPECS,  # noqa: E402
-                                          TG_KNOWN, TG_COMMANDS, TG_INSTANT_CMDS)
+from modules.ui.telegram_dispatch import (
+    TG_COMMAND_SPECS,
+    TG_COMMANDS,
+    TG_INSTANT_CMDS,
+    TG_KNOWN,
+    tg_command,
+)
+
 # chat whitelist (env NECRO_TELEGRAM_CHATS or cfg 'telegram_chats', comma-separated
 # ids; empty = nobody, deny-all) so strangers cannot spend tokens - SSOT for tg_submit + greeting
 TG_CHATS = [c for c in (os.environ.get("NECRO_TELEGRAM_CHATS") or CFG.get("telegram_chats") or "").replace(" ", "").split(",") if c]
@@ -100,20 +140,28 @@ HELP_TUI = (
     "  /quit            - quit NECRO\n"
     "  <Text>           - normal prompt (starts a turn)"
 )
+# SSOT for TAB completion: the slash commands the TUI accepts. Keep in sync with
+# _is_turn_text/submit dispatch below; keys.py reads this list, not its own copy.
+SLASH_CMDS = ("/help", "/status", "/quit", "/clear", "/new", "/model", "/cd",
+              "/review", "/test", "/plan", "/branch", "/compact",
+              "/tg_menu_update", "/tg_menu_remove")
 # swarm: list of {url, model} agents the main model can delegate tasks to (model name is the identifier).
 # OFF by default - active via NECRO_SWARM ("model=url;model=url", empty = off) or REMOTE (cfg list).
 # pure logic in modules/io/swarm.py (parameterized, unit-testable); globals stay here.
-from modules.io.swarm import (agents_str as swarm_agents_str, check_loop as swarm_check_loop,
-                           resolve as swarm_resolve)
+from modules.io.swarm import agents_str as swarm_agents_str
+from modules.io.swarm import check_loop as swarm_check_loop
+from modules.io.swarm import resolve as swarm_resolve
+
 SWARM = swarm_resolve(CFG, os.environ.get("NECRO_SWARM"), REMOTE_CFG, BASE_URL, MODEL)
 # RULES = behavioural rules shared by the main prompt and every worker prompt (SSOT);
 # skills_hint = the skills index line. Both belong in the MAIN prompt too - a hint
 # only the worker gets is a dead feature for a project without NECRO.md.
-from modules.ui.subagent import RULES, skill_index, skills_hint
 # central palette - apply cfg 'colors' overrides at startup (rebuilds the SGR constants),
 # then bind the color names (imported AFTER set_palette so they reflect the overrides).
 from modules.core import palette as _palette
 from modules.ui import render as _render
+from modules.ui.subagent import RULES, skill_index, skills_hint
+
 _render.set_palette(_palette.resolve(CFG.get("colors")))
 # standard marker: user input + input prompt
 MARK_USER = "›"
@@ -125,15 +173,18 @@ if isinstance(CFG.get("tool_emoji"), dict):
     TOOL_EMOJI.update({k: v for k, v in CFG["tool_emoji"].items() if isinstance(v, str)})
 PEER_TAG = TOOL_EMOJI["peer"]  # peer-line prefix (detection + Peer-API); default via SSOT (palette.EMOJI), cfg 'tool_emoji' overrides
 QUEUED_TAG = TOOL_EMOJI["queued"] + " queued"  # queued-prompt head line (detection + render; view.py paints it MUTED)
-from modules.ui.render import MUTED, TELEGRAM, ACCENT  # noqa: E402
+from modules.ui.render import ACCENT, MUTED, TELEGRAM
+
 # DB lives in data/ (WAL mode creates -wal/-shm side files that would clutter the project root)
 DB_PATH = db_path()  # SSOT: modules.bootstrap.config.db_path() owns the default expression
 # inference-server probes extracted to modules/core/probe.py (pure functions of base+model)
-from modules.core import inference, probe, providers
 from modules.core import agent as agent_mod  # agent loop (inference + tool execution)
-from modules.core.context import user_points, branch_to  # /branch context surgery
+from modules.core import inference, probe, providers
+from modules.core.context import branch_to, user_points  # /branch context surgery
+from modules.core.templates import TEMPLATES  # /review /test /plan
+from modules.core.templates import expand as template_expand
 from modules.io.tools import CONTENT_CAP  # SSOT: MD context load cap
-from modules.core.templates import TEMPLATES, expand as template_expand  # /review /test /plan
+
 # cfg 'reasoning': true/false = explicit level (sent to the server as the 'thinking' bool);
 # absent = auto-detect from the inference server. REASONING is the request-level toggle;
 # app.reasoning_effort is the server-reported effort string for display (a different
@@ -165,19 +216,22 @@ def _resolve_model_info(app):
 # shows on/off per agent so an offline swarm is visible before a delegate call fails.
 # mutable on purpose (filled by the background check, read by view + agent):
 # the shared dict is the live source, so it is not a CONSTANT.
-swarm_up = {}
+_SWARM_UP = {}  # live availability dict: mutated by the background check, read by view + agent
+
+
+SWARM_STOP = threading.Event()  # set at shutdown so the swarm check loop can end
 
 
 def _swarm_check(app):
     """Swarm availability loop (background): marks the UI dirty on status changes
     and refreshes the delegate/consult tool descriptions so the model sees the
-    live status in the tool list."""
+    live status in the tool list. Ends when SWARM_STOP is set at shutdown."""
     def on_change(up):
-        swarm_up.clear()
-        swarm_up.update(up)
+        _SWARM_UP.clear()
+        _SWARM_UP.update(up)
         app.dirty = True
         swarm_tool_refresh()
-    swarm_check_loop(SWARM, on_change)
+    swarm_check_loop(SWARM, on_change, stop_event=SWARM_STOP)
 def start_background(app):
     """Daemon threads (model probe, swarm availability) - started in main(),
     not at import time, so importing necro has no side effects."""
@@ -224,8 +278,15 @@ def system_prompt():
     return (f"{SYSTEM}\nWorking dir: {os.getcwd()}. Today: {time.strftime('%Y-%m-%d')}. "
             f"Tools: {names}. Prefer these over guessing paths. "
             f"If you need the exact time, run `date +%F`.")
-from modules.io.tools import (BASH_TIMEOUT, TOOL_OUT_CAP, GREP_MAX_COUNT,  # SSOT: bash timeout, output cap, grep match cap
-                              LOOK_MAX_BYTES, EDIT_MAX_BYTES)  # SSOT: look size limit, edit cap (tool descriptions)
+from modules.io.tools import (  # SSOT: bash timeout, output cap, grep match cap
+    BASH_TIMEOUT,
+    EDIT_MAX_BYTES,
+    GREP_MAX_COUNT,
+    LOOK_MAX_BYTES,  # SSOT: look size limit, edit cap (tool descriptions)
+    TOOL_OUT_CAP,
+)
+
+
 def tool(name, desc, opt=(), types=None, **props):
     types = types or {}
     return {"type": "function", "function": {"name": name, "description": desc, "parameters": {
@@ -233,8 +294,14 @@ def tool(name, desc, opt=(), types=None, **props):
         "properties": {k: {"type": types.get(k, "string"), "description": v} for k, v in props.items()}}}}
 # peer discovery lives in modules/io/api.py (one module owns the peer lifecycle).
 # Re-exported here: tests and callers keep using "necro.peer_refresh()" etc.
-from modules.io.api import (PEER_TOOL, peer_refresh, peer_status_loop,  # noqa: F401
-                            peer_turn_tools, set_peer_cfg)
+from modules.io.api import (
+    PEER_TOOL,
+    peer_refresh,
+    peer_status_loop,
+    peer_turn_tools,
+    set_peer_cfg,
+)
+
 TOOLS = [
     tool("bash", f"Shell ({BASH_TIMEOUT}s timeout, cap {TOOL_OUT_CAP}). stderr→stdout. cwd per call.",
                  command="Shell command"),
@@ -243,11 +310,14 @@ TOOLS = [
          types={"offset": "integer", "limit": "integer"},
          path="Path (may end in ':START' or ':START-END')",
          offset="First line (1-based)", limit="Max lines"),
-    tool("write_file", "Write (overwrite) a file, creating parent dirs.",
-         path="Path", content="Full content"),
-    tool("edit_file", f"Replace exactly one occurrence of old with new. old must be small and "
+    tool("write_file", "Write (overwrite) a file, creating parent dirs. append=true adds content to the end instead of overwriting.",
+         path="Path", content="Full content", opt=("append",), types={"append": "boolean"},
+         append="When true: append content to an existing file (default false = overwrite)"),
+    tool("edit_file", f"Replace old with new. Default requires exactly 1 occurrence; replace_all=true replaces every occurrence. old must be small and "
                       f"unique (files up to {EDIT_MAX_BYTES // (1024 * 1024)} MB).",
-         path="Path", old="Text to replace", new="Replacement"),
+         path="Path", old="Text to replace", new="Replacement",
+         opt=("replace_all",), types={"replace_all": "boolean"},
+         replace_all="When true: replace all occurrences instead of requiring exactly one"),
     tool("grep", f"Regex search (ripgrep); 'file:line: text' (dir) / 'line: text' (file), "
                  f"max {GREP_MAX_COUNT}/file. Cheaper than read_file.",
          opt=("path", "ignore_case", "context"),
@@ -290,61 +360,51 @@ _swarm_refresh_sig = None  # last built agent list (change guard, see swarm_tool
 def swarm_tool_refresh():
     """Rebuild the delegate/consult agent list with the live status tags.
     Called from the background check on every status flip and once per agent step
-    (turn.py) - the guard makes the per-step call free when nothing changed."""
+    (turn.py) - the guard makes the per-step call free when nothing changed.
+    Atomic swap: build a fresh schema list, then splice it into TOOLS in place
+    with one slice assignment (TOOLS[:] = new). That is a single C-level copy
+    under the GIL, so readers see either the old or the new content - never a
+    half-mutated dict. TOOLS keeps its stable identity: agent.py holds a
+    reference to this same list object, no global rebind needed."""
     global _swarm_refresh_sig
     if not SWARM:
         return
-    s = swarm_agents_str(SWARM, swarm_up)
+    s = swarm_agents_str(SWARM, _SWARM_UP)
     if s == _swarm_refresh_sig:
         return
     _swarm_refresh_sig = s
+    new = []
     for t in TOOLS:
         n = t["function"]["name"]
-        if n == "delegate":
-            t["function"]["description"] = _DELEGATE_PREFIX + s
-        elif n == "consult":
-            t["function"]["description"] = _CONSULT_PREFIX + s
+        if n in ("delegate", "consult"):  # fresh dicts - never mutate the shared ones
+            d = _DELEGATE_PREFIX + s if n == "delegate" else _CONSULT_PREFIX + s
+            new.append({"type": t["type"], "function": {**t["function"], "description": d}})
+        else:
+            new.append(t)  # unchanged entries keep their identity (prefix-cache friendly)
+    TOOLS[:] = new
 
-
-class _PeerCfg:
-    """Read-through view of the peer config in modules/io/api.py: turn.py reads
-    cfg.PEER_MAX_HOPS / cfg.PEER_TURN_SUBAGENTS per step, tests patch the api
-    module - a plain copy would freeze startup values. __index__/__bool__ keep
-    int and flag semantics for comparisons."""
-
-    def __getattr__(self, name):
-        from modules.io import api
-        return getattr(api, name)
-
-    def __index__(self):
-        from modules.io import api
-        return operator.index(api.PEER_MAX_HOPS)
-
-    def __bool__(self):
-        from modules.io import api
-        return bool(api.PEER_TURN_SUBAGENTS)
-
-
-_PEER_CFG = _PeerCfg()
 
 # ------------------------------------------------------------------------ app
 # engine + view are mixins (necro.py stays the composition root: config, tool schemas,
 # main loop). Both read the values this file owns from self.cfg: one namespace built
 # here and bound to the App instance - no module global is mutated at runtime.
+from modules.core.block import Block  # re-export: "from necro import Block" stays valid
 from modules.core.turn import TurnMixin
 from modules.ui.view import ViewMixin
-from modules.core.block import Block  # re-export: "from necro import Block" stays valid
 
 # set once before any thread starts (turn/view only read it)
 APP_CFG = SimpleNamespace(
     TURN_MAX_STEPS=TURN_MAX_STEPS, SESSION_MAX_TURNS=SESSION_MAX_TURNS, TURN_TIMEOUT_S=TURN_TIMEOUT_S,
     TG_MILESTONE_EVERY=TG_MILESTONE_EVERY, REMOTE=REMOTE,
-    PEER_MAX_HOPS=_PEER_CFG, PEER_TURN_SUBAGENTS=_PEER_CFG,
+    PEER_MAX_HOPS=PEER_MAX_HOPS, PEER_TURN_SUBAGENTS=PEER_TURN_SUBAGENTS,
     peer_refresh=peer_refresh, peer_turn_tools=peer_turn_tools,
     swarm_tool_refresh=swarm_tool_refresh,
     VERSION=VERSION, BASE_URL=BASE_URL, SPINNER=SPINNER, MARK_USER=MARK_USER,
     MARK_TOOL=MARK_TOOL, TOOL_EMOJI=TOOL_EMOJI, PEER_TAG=PEER_TAG, QUEUED_TAG=QUEUED_TAG,
-    SWARM=SWARM, swarm_up=swarm_up)
+    SWARM=SWARM, swarm_up=_SWARM_UP,
+    SHOW_THINKING=bool(CFG.get("show_thinking", True)),
+    SHOW_TOOLS=bool(CFG.get("show_tools", True)),
+    SHOW_EDITS=bool(CFG.get("show_edits", True)))
 from modules.ui.keys import KeyHandler  # key handling (mixin)
 
 
@@ -357,13 +417,14 @@ class App(KeyHandler, TurnMixin, ViewMixin):
         self.pastes, self._paste_n = {}, 0  # paste blocks: marker text -> full content (pi style)
         self.scroll, self.last_tot = 0, 0
         # cfg 'show_thinking'/'show_tools'/'show_edits' set the startup default for the ^t/^o/^x toggles
-        self.think = bool(CFG.get("show_thinking", True))
+        self.think = bool(APP_CFG.SHOW_THINKING)
         self.busy, self.quit, self.dirty = False, False, True
         # _peer_worker waits on this instead of polling; turn()'s finally sets it when busy clears (threading.Event is safe for repeated set/clear)
         self._free_event = threading.Event()
         self.step = 0  # current agent step of the running turn (shown in the header, right)
         self.turns = 0  # turns since session start / /clear (per-session cap)
         self.tab_hint, self._tab_cands, self._tab_i = "", None, 0  # TAB completion state
+        self.SLASH_CMDS = SLASH_CMDS  # SSOT for keys.py TAB completion (module-level list)
         self._tab_cycle = None  # active cycle list (survives the inserted exact match)
         self.menu, self.menu_sel = None, 0  # horizontal popup menu (TAB candidates)
         self.branch_menu, self.branch_sel = None, 0  # /branch list menu: [(idx, label)] + selection
@@ -378,7 +439,7 @@ class App(KeyHandler, TurnMixin, ViewMixin):
         self._last_view = {}  # row -> last written line (incremental draw)
         self._last_wh = None  # (W, H) of the last full draw - a resize forces a full redraw
         self._last_cwd, self._cwd_flash = os.getcwd(), 0.0  # cwd change: flash the status line
-        self.show_tools, self.show_edits = bool(CFG.get("show_tools", True)), bool(CFG.get("show_edits", True))
+        self.show_tools, self.show_edits = bool(APP_CFG.SHOW_TOOLS), bool(APP_CFG.SHOW_EDITS)
         self.stop, self.conns = threading.Event(), []  # conns: all open sockets (main + swarm sub-requests)
         self.tg = None  # TelegramBot, set in main() when enabled
         self.tg_chats = []  # whitelisted chat ids (greeting + stranger alert)
@@ -393,9 +454,11 @@ class App(KeyHandler, TurnMixin, ViewMixin):
         self.ctx_capped_key = ctx_cap_key(MODEL)  # active cfg 'ctx_models' entry (None = server value)
         self.last_completion_tokens = 0  # completion tokens of the last stream (turn trace)
         self.ctx_est = len(json.dumps(self.messages, ensure_ascii=False)) // 3  # cached estimate (db_sync refreshes it)
-        from modules.core.sessiondb import SessionDB  # turns DB: one row per session, parallel-safe, 7-day pruning
+        from modules.core.sessiondb import (
+            SessionDB,  # turns DB: one row per session, parallel-safe, 7-day pruning
+        )
         self.sessions = SessionDB(DB_PATH)
-        self.agent = agent_mod.Agent(self, BASE_URL, STEP_TIMEOUT_S, TOOLS, SUB_TOOLS, SWARM, swarm_up,
+        self.agent = agent_mod.Agent(self, BASE_URL, STEP_TIMEOUT_S, TOOLS, SUB_TOOLS, SWARM, _SWARM_UP,
                                      CONTEXT_MD, ", ".join(CONTEXT_MD_PATHS), auth=CFG.get("auth"),
                                      subagent_delegate=SUBAGENT_DELEGATE,
                                      subagent_max_depth=SUBAGENT_MAX_DEPTH,
@@ -424,7 +487,8 @@ class App(KeyHandler, TurnMixin, ViewMixin):
             self.sessions.sync(self.messages)
             try:
                 self.ctx_est = len(json.dumps(self.messages, ensure_ascii=False)) // 3
-            except Exception:
+            except Exception as e:  # disk/lock failure must not kill the turn silently
+                print(f"necro: db sync error: {type(e).__name__}: {e}", file=sys.stderr)
                 self.ctx_est = 0
     # ---- blocks
     def add(self, kind, text="", color=None):
@@ -681,16 +745,16 @@ class App(KeyHandler, TurnMixin, ViewMixin):
         self.db_sync()
         try:
             self.sessions.prune()  # retention for long runners (open-time prune never repeats)
-        except Exception:
-            pass  # a pruning failure must not break /clear
+        except Exception as e:  # log, do not swallow: /clear must survive a pruning failure
+            print(f"necro: prune failed: {type(e).__name__}: {e}", file=sys.stderr)
         startup_info(self)  # main info (emblem + status lines) like at startup
     def submit(self, t=None):
         # t: explicit text (queued prompt after a turn) - the input line was
         # already cleared at queue time, so buf is only the source for typed text
         if t is None:
             t = self.expand_pastes(self.buf.strip())
-        if not t:
-            if self.busy and self._queued:  # Enter on empty input cancels the queued prompt
+        if not t:  # empty input: cancel a queued prompt when busy, else no-op
+            if self.busy and self._queued:
                 self.cancel_queued()
             return
         if getattr(self, "_skills", None) and "@" in t:  # '@skill' -> load instruction (tests build App without __init__)
@@ -812,12 +876,9 @@ class App(KeyHandler, TurnMixin, ViewMixin):
             if not path:
                 self.tg.send(chat_id, "usage: /tg_sendfile <path>")
                 return
-            if not os.path.isfile(path):
-                self.tg.send(chat_id, f"not found: {path}")
-                return
-            try:
+            try:  # no isfile pre-check: TOCTOU - the send must handle a vanished file itself
                 r = self.tg.send_file(chat_id, path)
-                if r and r.get("ok"):
+                if isinstance(r, dict) and r.get("ok"):
                     self.tg.send(chat_id, f"sent: {os.path.basename(path)}")
                 else:
                     self.tg.send(chat_id, f"send failed: {r}")
@@ -825,6 +886,7 @@ class App(KeyHandler, TurnMixin, ViewMixin):
                 self.tg.send(chat_id, f"send error: {type(e).__name__}: {e}")
             return
         if cmd.startswith("/") and cmd not in TG_KNOWN:  # typo: answer instead of spending a turn
+            print(f"necro: unknown tg command from {chat_id}: {cmd}", file=sys.stderr)  # debug trail for typos
             self.tg.send(chat_id, f"unknown command {cmd}\n\n{TG_COMMANDS}")
             return
         if self.busy:
@@ -846,26 +908,30 @@ class App(KeyHandler, TurnMixin, ViewMixin):
             return
         if (s := self.tg.stranger()) is not None:  # stranger touched the bot
             chat_id, sender = s
-            self.tg.send(chat_id, "you are not permitted in this chat")
-            for cid in self.tg_chats:  # alert me (ID + name)
-                self.tg.send(cid, f"telegram: stranger {chat_id} ({sender}) touched the bot")
+            try:  # a failed send must not break the poll loop (network hiccup)
+                self.tg.send(chat_id, "you are not permitted in this chat")
+                for cid in self.tg_chats:  # alert me (ID + name)
+                    self.tg.send(cid, f"telegram: stranger {chat_id} ({sender}) touched the bot")
+            except Exception as e:
+                print(f"necro: tg stranger alert failed: {type(e).__name__}: {e}", file=sys.stderr)
             self.dirty = True
         if (msg := self.tg.next()) is not None:
             text, chat_id, sender = msg
             self.tg_submit(text, chat_id, sender)
             self.dirty = True
     def abort(self):
+        """Idempotent stop: safe to call any time, also when not busy."""
         self.stop.set()
         for c in list(self.conns):  # copy: stream threads append/remove concurrently
             try:
                 if hasattr(c, 'sock') and c.sock is not None:
                     c.sock.shutdown(socket.SHUT_RDWR)
             except (OSError, AttributeError):
-                pass
+                pass  # already closed or no socket attribute: nothing to shut down
             try:
                 c.close()
-            except Exception:
-                pass
+            except Exception as e:  # log instead of swallowing: close failure hints at a leak
+                print(f"necro: abort: conn close failed: {type(e).__name__}: {e}", file=sys.stderr)
         self.conns.clear()  # clear, not reassign: a concurrent done() may still hold the list
 @functools.lru_cache(maxsize=1)
 def load_emblem():
@@ -891,7 +957,9 @@ def startup_info(app):
     if SWARM:
         app.add("info", "swarm: activated", color=ACCENT)
     if app.peer is not None:
-        from modules.io.api import PEER_DIR  # real discovery dir (NECRO_PEER_DIR, default /tmp/necro)
+        from modules.io.api import (
+            PEER_DIR,  # real discovery dir (NECRO_PEER_DIR, default /tmp/necro)
+        )
         if app.peer.bind_error:
             app.add("error", f"Peer-API bind failed ({app.peer.bind_error}) - fallback to {app.peer.host}:{app.peer.port}")
         # neutral at startup; peer_status_loop turns it green while a peer is online.
@@ -907,7 +975,9 @@ def startup_info(app):
 def poll_timeout(app):
     """select slice of the main loop. A busy turn must see keys within 50 ms so an
     abort reacts at once (the turn itself runs in a thread); idle can wait 250 ms.
-    A pending lone ESC must not wait out the full slice at all."""
+    A pending lone ESC must not wait out the full slice at all.
+    Return values (seconds): 0.01 = lone ESC pending, 0.05 = busy turn,
+    0.25 = idle with no input."""
     if app.rx == "\x1b":
         return 0.01
     return 0.05 if app.busy else 0.25
@@ -937,7 +1007,9 @@ def main():
         if not token:
             app.add("error", "Telegram: no token (NECRO_TELEGRAM_TOKEN or cfg 'telegram_token')")
         else:
-            from modules.io.tg import TelegramBot  # lazy: only when --telegram / NECRO_TELEGRAM=1
+            from modules.io.tg import (
+                TelegramBot,  # lazy: only when --telegram / NECRO_TELEGRAM=1
+            )
             app.tg = TelegramBot(token, fmt=str(CFG.get("telegram_format", "markdown")).lower(),
                                  rich=str(CFG.get("telegram_rich", "auto")).lower(),
                                  whitelist=TG_CHATS)  # stranger routing + token guard
@@ -997,6 +1069,7 @@ def main():
                 app.draw()
                 app.dirty = False
     finally:
+        SWARM_STOP.set()  # end the swarm availability loop (was running forever)
         if app.peer is not None:
             app.peer.close()
         app.sessions.close()  # checkpoint the WAL, release the sqlite handle

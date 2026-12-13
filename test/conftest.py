@@ -31,6 +31,18 @@ def isolated_peer_dir(tmp_path_factory, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def reset_peer_cfg_cache(monkeypatch):
+    """The resolve-once cache in api.py is filled by the first test that reads
+    peer config. Later tests set env overrides (e.g. NECRO_PEER_TURN_TIMEOUT_S=77)
+    but would read the stale value. Reset the guard before each test so every
+    test resolves from its own environment; production keeps resolve-once."""
+    from modules.io import api
+    monkeypatch.setattr(api, "_RESOLVED", False)
+    monkeypatch.setattr(api, "_CFG_INJECTED", False)
+    monkeypatch.setattr(api, "_PEER_TIMEOUT_CACHED", None)
+
+
+@pytest.fixture(autouse=True)
 def close_peer_apis():
     """Close every PeerAPI a test built and did not close itself."""
     yield

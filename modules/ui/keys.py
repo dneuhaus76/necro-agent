@@ -5,7 +5,15 @@ Mixin for the App class (necro.py) - pure logic, no TUI draw calls, so it
 stays in the ui layer with no dependencies beyond the stdlib (layer rule:
 ui imports only core.palette).
 """
-import os, re, shutil, time
+import os
+import re
+import shutil
+import time
+
+# Fallback list used only when the App does not provide SLASH_CMDS (tests that
+# build an App without __init__). The real SSOT lives in necro.py.
+_FALLBACK_SLASH_CMDS = ("/help", "/status", "/quit", "/clear", "/new", "/model", "/cd",
+                        "/review", "/test", "/plan", "/branch")
 
 
 def word_bounds(buf, cur):
@@ -154,7 +162,7 @@ class KeyHandler:
         if not word:
             return
         if word.startswith("/") and word.count("/") == 1:  # internal command
-            cmds = ("/help", "/status", "/quit", "/clear", "/new", "/model", "/cd", "/review", "/test", "/plan", "/branch")
+            cmds = getattr(self, "SLASH_CMDS", None) or _FALLBACK_SLASH_CMDS
             self._tab_apply(sorted(c for c in cmds if c.startswith(word)), "", word, start, cur, b, single_extra=" ")
             return
         if word.startswith("@"):  # skill pick: TAB cycles/inserts, submit expands '@name'

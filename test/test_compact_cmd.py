@@ -16,8 +16,8 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-import necro  # noqa: E402
-from modules.core.agent import Agent  # noqa: E402
+import necro
+from modules.core.agent import Agent
 
 
 class _App:

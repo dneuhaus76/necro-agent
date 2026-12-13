@@ -3,7 +3,6 @@ Covers: render.set_palette, render.emit, render.table_lines.
 Fixture snapshots and restores palette state to prevent cross-test contamination."""
 import pytest
 
-from modules.core import palette
 from modules.ui import render
 
 

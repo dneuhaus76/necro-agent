@@ -5,6 +5,7 @@ line unless the input row was the last write AND the wanted column is its end.""
 import os
 
 import pytest
+
 from modules.ui import view as view_mod
 
 

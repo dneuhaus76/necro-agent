@@ -8,8 +8,10 @@ instant) but gives every task a name, logs its exceptions, and lets tests
 join via join_all(). No hard worker cap on purpose: turn threads and server
 loops run for minutes, and a bounded pool would queue new work behind them.
 """
+import sys
 import threading
 import time
+
 
 def _alive(t):
     """Liveness check that tolerates thread stubs: tests patch threading.Thread
@@ -32,8 +34,9 @@ class TaskSupervisor:
         def run():
             try:
                 fn(*args, **kwargs)
-            except Exception:
-                pass  # a failing task must not kill the app
+            except Exception as e:
+                # a failing task must not kill the app; log so it is visible
+                print(f"necro:{name} failed ({type(e).__name__}: {e})", file=sys.stderr)
 
         t = threading.Thread(target=run, name=f"necro:{name}", daemon=True)
         with self._lock:

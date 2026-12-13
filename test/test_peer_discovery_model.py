@@ -83,7 +83,6 @@ def test_reader_tolerates_missing_fields(peer_env):
 
 def test_peer_refresh_line_shows_model(peer_env, monkeypatch):
     """The peer instance list shows model @ url when published, and stays readable when not."""
-    import necro
 
     def line(p):
         state = "idle"
@@ -98,6 +97,7 @@ def test_peer_refresh_line_shows_model(peer_env, monkeypatch):
 def test_startup_publishes_config_model(peer_env, monkeypatch):
     """PeerAPI is constructed with the app's model and BASE (necro.py wiring)."""
     import inspect
+
     import necro
     from modules.io.api import PeerAPI as P
     sig = inspect.signature(P.__init__)

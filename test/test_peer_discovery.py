@@ -1,9 +1,7 @@
 """cross-container peer with transient health failure is soft-excluded
 (not hard-unlinked) until the grace period expires."""
 import json
-import os
 import time
-from pathlib import Path
 from unittest.mock import patch
 
 import pytest

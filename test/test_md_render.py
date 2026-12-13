@@ -10,7 +10,7 @@ import re
 
 from modules.ui import render as r
 
-PLAIN = lambda lines: [re.sub(r"\x1b\[[0-9;]*m", "", l) for l in lines]  # noqa: E731
+PLAIN = lambda lines: [re.sub(r"\x1b\[[0-9;]*m", "", l) for l in lines]
 
 
 def md(text, width=40):

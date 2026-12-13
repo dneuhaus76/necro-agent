@@ -5,23 +5,35 @@ Pure logic: no TUI. The App is passed in and used for shared state
 Config values (base url, timeouts, tool lists, swarm) are injected at
 construction so this module has no import dependency on necro.py."""
 import hashlib
+import http.client
 import json
 import os
-import http.client
 import re
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 
 from modules.core import inference, supervisor
-from modules.io import tools
-from modules.io.swarm import find as swarm_find, workers as swarm_workers, port_open
-from modules.core import helpers as _helpers  # lazy self-read: tests patch agent_mod.RETRY_*
-from modules.ui.subagent import progress_head, subagent_prompt, RULES
 from modules.core.helpers import (  # SSOT: pure helpers live in modules.core.helpers
-    DELEG_STEPS, RETRY_ATTEMPTS, RETRY_MAX_WAIT, TRANSIENT_ERRS,
-    ReplyError, content_of, parse_reply, _peer_call_dedup, retry_call,
+    DELEG_STEPS,
+    RETRY_ATTEMPTS,  # re-exported for tests that patch agent_mod.RETRY_*
+    ReplyError,
+    _peer_call_dedup,
+    content_of,
+    parse_reply,
+    retry_call,
 )
+
+# Re-export so helpers.retry_call can read the patched value from this module.
+from modules.core.helpers import RETRY_MAX_WAIT  # noqa: F401,E402
+
+# Re-export for tests that patch agent_mod.ToolDispatcher.
+from modules.core.tool_dispatch import ToolDispatcher  # noqa: F401
+from modules.io import tools
+from modules.io.swarm import find as swarm_find
+from modules.io.swarm import port_open
+from modules.io.swarm import workers as swarm_workers
+from modules.ui.subagent import RULES, progress_head, subagent_prompt
 
 CONSULT_TRIM = 2000  # max chars per message in the consult remote context
 
@@ -107,6 +119,20 @@ class Agent:
                 return a["provider"]
         return None
 
+    def _req_timeout(self):
+        """Socket timeout for one model request. step_timeout_s normally; while a
+        turn is running (app._turn_t0, set by TurnMixin.turn) the deadline of that
+        turn wins when it is shorter - otherwise a request opened right before the
+        wall-clock break fires could hang past it and block app.conns cleanup."""
+        t = self.step_timeout
+        t0 = getattr(self.app, "_turn_t0", None)
+        lim = getattr(self.app.cfg, "TURN_TIMEOUT_S", 0) if t0 is not None else 0
+        if lim:
+            left = (t0 + lim) - time.monotonic()
+            if left < t:
+                return max(1.0, left)
+        return t
+
     def request(self, body, base=None, model=None):
         # HTTP layer in modules/core/inference.py; here only the global values and
         # the abort tracking (app.conns)
@@ -119,7 +145,7 @@ class Agent:
             body.setdefault("max_tokens", self.max_output_tokens)
         body["model"] = model or app.model
         token = inference.token_for(b, self.auth)  # optional per-server access token
-        return inference.open_conn(b, body, app.conns, timeout=self.step_timeout,
+        return inference.open_conn(b, body, app.conns, timeout=self._req_timeout(),
                                    token=token, stop=app.stop)
 
     def done(self, conn):
@@ -646,7 +672,10 @@ class Agent:
                       }]
             if local_sys:
                 local.append({"role": "user", "content": f"Question: {a['question']}"})
-                return "[local fallback - consulted model unreachable] " + self.complete(local)
+                try:
+                    return "[local fallback - consulted model unreachable] " + (self.complete(local) or "")
+                except Exception as fe:  # whole backend down: marker instead of a crash (same as consult())
+                    log(f"local fallback also failed ({type(fe).__name__}: {fe})")
             return "[local fallback - consulted model unreachable]"
         finally:
             self._collab_intent_release(a["question"])
@@ -707,8 +736,15 @@ class Agent:
         return None
 
     def _tool_peer(self, a, blk):
-        from modules.io.api import (peer_instances, peer_prompt, peer_health, peer_busy, OWN_ID,
-                                    peer_claim, peer_excluded_ids)
+        from modules.io.api import (
+            OWN_ID,
+            peer_busy,
+            peer_claim,
+            peer_excluded_ids,
+            peer_health,
+            peer_instances,
+            peer_prompt,
+        )
         app = self.app
         # multi-hop: in a peer turn the sender (app._peer_from) is excluded -
         # no bounce back to the caller, only forward peers (chain, not ping-pong)
@@ -799,10 +835,10 @@ class Agent:
         return tools.read_file(a["path"], a.get("offset"), a.get("limit"), self.app.stop)
 
     def _tool_write(self, a, blk):
-        return tools.write_file(a["path"], a["content"], self.app.stop)
+        return tools.write_file(a["path"], a["content"], self.app.stop, append=bool(a.get("append")))
 
     def _tool_edit(self, a, blk):
-        return tools.edit_file(a["path"], a.get("old"), a.get("new"))
+        return tools.edit_file(a["path"], a.get("old"), a.get("new"), replace_all=bool(a.get("replace_all")))
 
     _TOOL_FNS = {"bash": _tool_bash, "recall": _tool_recall, "grep": _tool_grep,
                  "delegate": _tool_delegate, "consult": _tool_consult, "peer": _tool_peer,

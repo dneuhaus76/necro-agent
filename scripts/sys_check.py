@@ -99,7 +99,10 @@ def proc(pattern):
     txt, rc = _run(["ps", "-eo", "pid,ppid,user,%cpu,%mem,etime,args"])
     if rc != 0:
         return {"section": "proc", "error": txt or f"ps failed (rc {rc})"}
-    rx = re.compile(pattern, re.IGNORECASE) if pattern else None
+    try:  # an invalid pattern must not crash the script with a traceback
+        rx = re.compile(pattern, re.IGNORECASE) if pattern else None
+    except re.error as e:
+        return {"section": "proc", "error": f"invalid regex pattern: {e}"}
     rows = []
     for line in (txt or "").splitlines()[1:]:
         if rx and not rx.search(line):

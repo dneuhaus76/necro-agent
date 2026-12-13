@@ -4,7 +4,6 @@ and assumes it stalled. Fix: show an info marker so "done with no visible
 output" is visible. Telegram turns are unaffected (they already send
 '(no output)')."""
 import threading
-import time
 
 
 class _SilentAgent:

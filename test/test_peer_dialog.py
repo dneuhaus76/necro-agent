@@ -3,8 +3,8 @@ The caller relays, the receiver asks. No counter and no session on either side:
 the round budget is the caller's turn loop (turn_max_steps)."""
 import threading
 
-from modules.io import api as api_mod
 from modules.core import agent as agent_mod
+from modules.io import api as api_mod
 
 
 class FakeApp:

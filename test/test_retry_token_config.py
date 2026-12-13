@@ -13,7 +13,7 @@ import time as _real_time
 import pytest
 
 from modules.core import inference
-from modules.core.agent import Agent, RETRY_ATTEMPTS
+from modules.core.agent import RETRY_ATTEMPTS, Agent
 from modules.core.config import validate
 from modules.io.api import token_ok
 

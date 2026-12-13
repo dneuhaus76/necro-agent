@@ -6,7 +6,6 @@ one test here. No mocking needed.
 """
 import os
 import sys
-import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "modules"))
 
@@ -16,7 +15,6 @@ from modules.io import swarm
 from modules.ui import render as r
 from modules.ui import subagent
 from modules.ui import view as viewmod
-
 
 # ---------------- context.py ----------------
 

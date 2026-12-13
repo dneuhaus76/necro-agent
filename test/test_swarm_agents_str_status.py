@@ -9,8 +9,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from modules.io.swarm import agents_str  # noqa: E402
-
+from modules.io.swarm import agents_str
 
 SWARM = [{"url": "http://192.168.1.149:8080/v1", "model": "Ornith1.5-35B"},
          {"url": "http://192.168.1.253:18080/v1", "model": "Qwen2B"}]
@@ -61,7 +60,7 @@ def test_swarm_tool_refresh_updates_descriptions(monkeypatch):
     if not necro.SWARM:
         pytest.skip("no swarm configured")
     key = (necro.SWARM[0]["url"], necro.SWARM[0]["model"])
-    monkeypatch.setitem(necro.swarm_up, key, True)
+    monkeypatch.setitem(necro._SWARM_UP, key, True)
     necro.swarm_tool_refresh()
     d = next(t["function"]["description"] for t in necro.TOOLS
              if t["function"]["name"] == "delegate")

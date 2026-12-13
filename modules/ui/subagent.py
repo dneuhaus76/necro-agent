@@ -5,6 +5,7 @@ file exists - projects without skills stay lean."""
 import os
 import re
 import time
+
 _HOME = os.environ.get("HOME") or os.path.expanduser("~")
 # the second part must NOT start with "/": os.path.join drops the home dir then
 # (that bug made the path absolute-rooted /agent/skills/INDEX.md -> never found)

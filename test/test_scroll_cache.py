@@ -5,6 +5,7 @@ skipped - stale text stays on screen ("compressed" content, missing blank rows).
 import os
 
 import pytest
+
 from modules.ui import view as view_mod
 
 

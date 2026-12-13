@@ -3,6 +3,7 @@ Unknown keys and wrong types were silently ignored (a typo in 'base_url' -> the
 default kicks in, hard to debug). validate() returns a list of issue strings
 (empty = ok); necro.py prints them as startup warnings on stderr."""
 from modules.core.palette import ROLES, is_index  # valid roles, 256-color range
+
 KNOWN = {
     # endpoint
     "base_url": str,   # OpenAI-compatible inference server URL (env NECRO_BASE_URL)

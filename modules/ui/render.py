@@ -1,10 +1,14 @@
 """NECRO text/Markdown rendering: pure functions, no App state.
 Terminal width helpers, SGR styling, inline markdown, word wrap, tables, diffs."""
-import difflib, re, unicodedata
+import difflib
+import re
+import unicodedata
+
 # palette (single source of truth in core.palette; necro.py imports these).
 # SGR strings are derived from the effective palette; set_palette() rebuilds them
 # at startup with cfg 'colors' overrides.
 from modules.core import palette as _palette
+
 _PAL = dict(_palette.PALETTE)
 def fg(role):
     return "38;5;%d" % _PAL[role]
@@ -138,11 +142,11 @@ def wrap_segs(segs, width):
     return lines
 MENU_ROWS = 5  # dropdown height cap: the menu may never cover more than 5 rows
 
-def menu_block(items, sel, width, app=None):
+def menu_block(items, sel, width):
     """Vertical dropdown menu: at most MENU_ROWS lines, a window around the
-    selection. The selected row is bold ACCENT with a '▸' marker; it also sets
-    app.menu_echo (the bare word) so the prompt line can mirror it. Returns one
-    styled line per row."""
+    selection. The selected row is bold ACCENT with a '▸' marker. Returns one
+    styled line per row. Pure render - no state writes (the prompt mirror in
+    view.input_lines derives its echo from self.menu/menu_sel directly)."""
     if not items:
         return []
     n = min(MENU_ROWS, len(items))
@@ -150,19 +154,13 @@ def menu_block(items, sel, width, app=None):
     lines = []
     for i in range(off, off + n):
         txt = ("▸ " if i == sel else "  ") + items[i]
-        # while a dropdown is open the prompt line echoes only its first word;
-        # app.menu_echo mirrors what Enter/TAB would insert ('/branch', '@skill')
-        if i == sel and app is not None:
-            try:
-                app.menu_echo = items[i].split()[0]
-            except Exception:
-                pass
         txt = fit(txt, width)
         style = f"\x1b[0;1;{ACCENT}m" if i == sel else f"\x1b[0;{MUTED}m"
         lines.append(f"{style}{txt}{' ' * max(0, width - sw(txt))}\x1b[0m")
     return lines
-def diff_view(src, old, new):
-    """Numbered diff of one edit (old-file line numbers) for display and model context."""
+def diff_view(src, old, new, count=None):
+    """Numbered diff of one edit (old-file line numbers) for display and model context.
+    count: when given (>1), the note says how many occurrences were replaced."""
     start = src[:src.index(old)].count("\n") + 1
     a, b = old.split("\n"), new.split("\n")
     # flush left - marker in col 0, line number in col 2, content in col 8
@@ -182,6 +180,8 @@ def diff_view(src, old, new):
             out += [f"- {n + i:<5} {a[i]}" for i in range(i1, i2)]
             out += [f"+ {n + (j - j1):<5} {b[j]}" for j in range(j1, j2)]
             n += i2 - i1
+    if count and count > 1:
+        out.append(f"...[replaced all {count} occurrences]")
     return "\n".join(out)
 def cut_segs(segs, w):
     """Trim styled segments to w columns. When text is lost, the last visible
@@ -224,10 +224,8 @@ def table_lines(rows, width, base):
         return "".join(t for t, _ in inline(c))
     def cells(ln):
         s = ln.strip()
-        if s.startswith("|"):
-            s = s[1:]
-        if s.endswith("|"):
-            s = s[:-1]
+        s = s.removeprefix("|")
+        s = s.removesuffix("|")
         return [c.strip() for c in s.split("|")]
     parsed = [cells(ln) for ln in rows]
     ncol = max(len(r) for r in parsed)

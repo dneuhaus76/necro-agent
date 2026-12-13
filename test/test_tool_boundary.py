@@ -14,6 +14,7 @@ import pytest
 from modules.core import agent as agent_mod
 from modules.io import tools
 
+
 class _App:
     """Minimal App: the tool functions touch stop, model, sessions and add()."""
 
@@ -39,8 +40,8 @@ def ag():
 def test_brief_shows_read_range():
     """Several targeted reads of one file must stay distinguishable in the UI:
     the head carries the range, pi style 'path:28-47'."""
-    b = agent_mod.Agent._brief
-    call = lambda args: {"name": "read_file", "args": json.dumps(args)}  # noqa: E731
+    b = agent_mod.ToolDispatcher._brief
+    call = lambda args: {"name": "read_file", "args": json.dumps(args)}
     assert b(call({"path": "/x.py", "offset": 28, "limit": 20})) == "/x.py:28-47"
     assert b(call({"path": "/x.py", "offset": 90})) == "/x.py:90"
     assert b(call({"path": "/x.py"})) == "/x.py"  # full read: no suffix noise
@@ -98,8 +99,7 @@ def test_tool_exception_becomes_a_result(ag, tmp_path):
 # ---- read_file: bounded reads -------------------------------------------
 def _big(path, lines=200_000):
     with open(path, "w") as f:
-        for i in range(lines):
-            f.write(f"line {i} " + "x" * 40 + "\n")
+        f.writelines(f"line {i} " + "x" * 40 + "\n" for i in range(lines))
 
 class _NoFullRead:
     """File wrapper: iteration passes through, an unbounded read() is recorded."""

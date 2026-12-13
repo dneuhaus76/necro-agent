@@ -7,10 +7,25 @@ import time
 from urllib.parse import quote, urlparse
 
 from modules.core import inference, providers
+
+
 def _conn(base, timeout, token=None):
     u = urlparse(base)
     cls = http.client.HTTPSConnection if u.scheme == "https" else http.client.HTTPConnection
     return cls(u.hostname, u.port, timeout=timeout), u, token
+
+
+# Exceptions that mean "this probe attempt failed": retry or fall back. Kept in one
+# place so a new caller cannot forget an entry; AttributeError is included because a
+# malformed body can surface as any of these from deep inside the parse.
+PROBE_ERRORS = (OSError, http.client.HTTPException, ValueError, TypeError,
+                KeyError, IndexError, AttributeError)
+
+
+def _empty_path_guard(u):
+    """A base url without host or path cannot serve an API - fail early."""
+    if not u.hostname:
+        raise ValueError("base url has no hostname")
 def _hdrs(token=None):
     """Request headers; the optional access token goes as Bearer auth."""
     h = {"Content-Type": "application/json"}
@@ -79,6 +94,7 @@ def _bigmoe_model_info(base, model, ctx_fallback, token):
     fails (caller uses the fallback, which then says so)."""
     try:
         c, u, _ = _conn(base, 3, token)
+        _empty_path_guard(u)  # fail early when the base url has no hostname (helper was dead code)
         try:
             # the runner serves the endpoint at the root ('/api/info'); the base path
             # ('/v1/api/info') is the fallback for a proxied base url
@@ -359,8 +375,7 @@ def detect_thinking(base, model, token=None, timeout=10):
             finally:
                 c.close()  # a bad body must not leak the socket
             return bool((msg.get("reasoning_content") or "").strip())
-        except (OSError, http.client.HTTPException, ValueError, TypeError,
-                KeyError, IndexError):
+        except PROBE_ERRORS:
             # server may still be loading the model - but never sleep past the budget
             left = timeout - (time.monotonic() - t0)
             if left <= 0:
@@ -394,7 +409,7 @@ def resolve(cfg_think, base, model, ctx_fallback, on_done, token=None, name=None
     from concurrent.futures import ThreadPoolExecutor
     with ThreadPoolExecutor(2) as ex:
         f_info = ex.submit(fetch_model_info, base, model, ctx_fallback, token, name)
-        f_think = None if isinstance(cfg_think, bool) else ex.submit(detect_thinking, base, model, token)  # noqa
+        f_think = None if isinstance(cfg_think, bool) else ex.submit(detect_thinking, base, model, token)
         info = f_info.result()
         think = f_think.result() if f_think else None
     on_done(info, think)

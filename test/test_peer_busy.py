@@ -53,7 +53,7 @@ def api(tmp_path, monkeypatch):
 def _post(p, task, timeout=10):
     req = urllib.request.Request(
         f"http://127.0.0.1:{p.port}/api/prompt",
-        json.dumps({"task": task, "from": "other"}).encode(),
+        json.dumps({"task": task, "from": "other", "budget_left": 600}).encode(),
         {"Content-Type": "application/json", "X-Necro-Token": p.token})
     with urllib.request.urlopen(req, timeout=timeout) as r:
         return r.status, json.loads(r.read())

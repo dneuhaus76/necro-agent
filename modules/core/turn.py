@@ -3,10 +3,20 @@ results -> repeat, incl. the step/turn guard rails and the turn trace. Runs in i
 thread (App._start_turn) and never touches the terminal, so it stays headless-testable.
 The caps and the peer helpers necro.py owns are read from self.cfg (one namespace
 bound by the composition root, so no module global is mutated at runtime)."""
-import hashlib, json, os, threading, time
+import hashlib
+import json
+import logging
+import os
+import threading
+import time
 
 from modules.core import inference, supervisor
-from modules.ui.render import WARN  # SGR for soft warning lines (cfg 'colors' role "warn" applies)
+from modules.ui.render import (
+    WARN,  # SGR for soft warning lines (cfg 'colors' role "warn" applies)
+)
+
+log = logging.getLogger(__name__)
+
 
 class TurnMixin:
     def _tg_mirror_chats(self, chat_id):
@@ -24,13 +34,14 @@ class TurnMixin:
         # structured turn trace (traces table in necro.db) - one row per turn
         # + measurable tool-call metrics (quality: fails, tokens: chars, speed: ms)
         t0, tools, err = time.monotonic(), [], None
+        self._turn_t0 = t0  # wall-clock start of THIS turn (agent.request reads it: socket timeout clamps to the remaining deadline)
         t_turns = self.turns  # turn counter at entry - the finally must not clobber a newer turn's state
         t_steps = None  # step count at exit (set at the break - the new turn may have reset self.step)
         tool_fails, tool_chars, tools_ms = 0, 0, 0
         tool_items = []  # (name, result, ms) per call - per-tool breakdown in the trace
         self.agent.reset_counters()  # per-turn delegation counters
         p_steps = p_wall = p_sum = 0  # parallel tool steps (wall vs sum of per-call ms)
-        from modules.core.context import tool_stats, tool_detail, delegate_stats
+        from modules.core.context import delegate_stats, tool_detail, tool_stats
         dedup = []  # last executed calls (name, args-digest, result-digest) - stagnation check
         stop_ticker = threading.Event()
         mirror = self._tg_mirror_chats(chat_id)  # telegram active: busy/typing also go to all chats
@@ -180,8 +191,8 @@ class TurnMixin:
                                     prompt_tokens=self.ctx_used,
                                     completion_tokens=self.last_completion_tokens,
                                     latency_ms=int((time.monotonic() - t0) * 1000))
-            except Exception:
-                pass
+            except Exception as e:  # trace failure must not break the turn, but it must be visible somewhere
+                log.debug("turn trace failed (%s)", type(e).__name__)
             stop_ticker.set()
             if done is not None:
                 done.set()
@@ -189,6 +200,10 @@ class TurnMixin:
             # runs - its busy/step state must not be clobbered by this one
             if self.turns == t_turns + 1:  # no newer turn started while this one was winding down
                 self.busy, self.step = False, 0  # step reset (state leak: it would survive an aborted turn)
+                # clear the request deadline too: a stale _turn_t0 would clamp requests
+                # outside any turn to its old (expired) window
+                if getattr(self, "_turn_t0", None) == t0:
+                    self._turn_t0 = None
                 ev_free = getattr(self, "_free_event", None)
                 if ev_free is not None:  # wake _peer_worker immediately instead of its poll interval
                     ev_free.set()

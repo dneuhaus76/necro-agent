@@ -6,7 +6,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from modules.ui.keys import KeyHandler  # noqa: E402
+from modules.ui.keys import KeyHandler
 
 UP = "\x1b[<64;10;5M"
 DOWN = "\x1b[<65;10;5M"

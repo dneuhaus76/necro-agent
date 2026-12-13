@@ -7,7 +7,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from modules.core import inference, probe, providers  # noqa: E402
+from modules.core import inference, probe, providers
 
 GOOGLE_OPENAI = "https://generativelanguage.googleapis.com/v1beta/openai/"
 
@@ -139,6 +139,7 @@ def test_resolve_explicit_name_beats_hostname(monkeypatch):
 def test_bigmoe_loader_reads_api_info(monkeypatch):
     """BigMoeOnEdge: model details come from GET /api/info, not /models."""
     import json as _json
+
     from modules.core import probe
 
     body = _json.dumps({"state": "ready", "model": {
@@ -205,6 +206,7 @@ def test_agent_provider_follows_the_endpoint(monkeypatch):
     """The thinking field is resolved per endpoint: the main base uses cfg
     'provider', a swarm base the entry's 'provider', everything else the hostname."""
     import threading
+
     from modules.core.agent import Agent
 
     class App:

@@ -1,5 +1,7 @@
 """Tests for modules/core/inference.sse_events – SSE stream parser."""
-import sys, os
+import os
+import sys
+
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "modules"))
 
 from core.inference import sse_events

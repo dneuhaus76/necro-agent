@@ -2,7 +2,6 @@
 
 Covers: peer task guard, settings SSOT timeout default, pure module import,
 bounded failure-since map, consult narrow catch, stale busy hint."""
-import json
 import threading
 
 
@@ -38,7 +37,8 @@ def test_timeout_default_from_settings(monkeypatch):
 # FIX-3: importing the module must not touch the filesystem
 
 def test_import_has_no_side_effect(tmp_path, monkeypatch):
-    import subprocess, sys
+    import subprocess
+    import sys
     code = (
         "import os; os.environ['NECRO_PEER_DIR'] = %r;"
         "from modules.io import api;"
@@ -79,8 +79,6 @@ def test_failure_since_is_bounded(monkeypatch):
 # FIX-6: consult fallback catches only intended error types
 
 def test_consult_fallback_propagates_programming_errors():
-    import http.client
-    from modules.core.helpers import ReplyError
     ag = _mk_agent()
     calls = {"n": 0}
 
@@ -95,7 +93,6 @@ def test_consult_fallback_propagates_programming_errors():
 
 
 def test_consult_fallback_covers_unreachable_server():
-    from modules.core.helpers import ReplyError
     ag = _mk_agent()
 
     def dead(msgs, base=None, model=None):

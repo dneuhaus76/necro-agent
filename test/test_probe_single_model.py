@@ -26,7 +26,7 @@ class _Server(BaseHTTPRequestHandler):
     routes = {}
     seen = []
 
-    def do_GET(self):  # noqa: N802 (http.server API)
+    def do_GET(self):
         type(self).seen.append(self.path)
         route = type(self).routes.get(self.path)
         if route is None:
@@ -96,7 +96,7 @@ def test_other_model_is_not_accepted(server):
 def test_broken_json_falls_back(server):
     """A proxy landing page (HTTP 200, no JSON) must not raise."""
     class _Html(_Server):
-        def do_GET(self):  # noqa: N802
+        def do_GET(self):
             body = b"<html>hello</html>"
             self.send_response(200)
             self.send_header("Content-Length", str(len(body)))

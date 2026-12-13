@@ -2,10 +2,10 @@
 Covers: api.peer_health, api.peer_busy, swarm.port_open, swarm.check_once.
 All external I/O is monkeypatched - no real network calls."""
 import json
+
 import pytest
 
 from modules.io import api, swarm
-
 
 # ---- peer_health ----
 
@@ -166,7 +166,7 @@ def test_check_once_mixed(monkeypatch):
     """One up, one down -> mixed result."""
     def fake_probe(url, token):
         if "a" in url:
-            return None
+            return
         raise ConnectionError("down")
     monkeypatch.setattr(swarm, "_probe", fake_probe)
     import modules.core.inference as inf

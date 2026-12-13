@@ -42,7 +42,7 @@ def test_queued_block_format(env):
 def test_queued_head_line_is_brown(env):
     """The head line carries the QUEUED color code (subtle brown), not USER."""
     app = _app(env)
-    from modules.ui.render import MUTED, QUEUED, USER
+    from modules.ui.render import QUEUED, USER
     text = f"{env.QUEUED_TAG}\n  ↳ do something"
     lines = app.render(env.Block("user", text), 80)
     assert f"\x1b[0;{QUEUED}m" in lines[0]

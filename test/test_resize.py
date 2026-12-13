@@ -2,9 +2,9 @@
 new one must be cleared, otherwise stale lines stay on screen and the content-area
 line spacing looks broken after a window resize + scroll."""
 import os
-import tempfile
 
 import pytest
+
 from modules.ui import view as view_mod
 
 

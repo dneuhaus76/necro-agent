@@ -16,8 +16,10 @@ import subprocess
 import threading
 import time
 from pathlib import Path
+
 from modules.core.filelock import file_lock
 from modules.ui.render import diff_view
+
 BASH_TIMEOUT = 120  # s, wall-time cap of the bash tool (SSOT: run_bash default, tool description, timeout notes)
 TOOL_OUT_CAP = 8000  # max chars of tool output sent to the model (bash + grep)
 CONTENT_CAP = 20000  # max chars of file/context content sent to the model (SSOT: read_file,
@@ -189,45 +191,48 @@ def read_file(path, offset=None, limit=0, stop=None):
     except (ValueError, TypeError):
         return "error: invalid offset/limit"
     try:
-        f = p.open(errors="replace")
+        total = p.stat().st_size  # read BEFORE the content: a concurrent append
+        # must not shrink 'total' below what was read, else the truncation marker is lost
     except OSError as e:
         return f"error: cannot read {p}: {e.strerror or e}"
-    with f:
-        head = f.read(8192)  # bounded sniff: a NUL byte in the first 8 KB means binary
-        if "\x00" in head:
-            return (f"error: {p} looks binary - not a text file "
-                    "(use look for images, bash for file info)")
-        f.seek(0)
-        if off == 1 and not lim:
-            t = f.read(CONTENT_CAP)  # bounded: a huge file is never fully loaded
-            if len(t) < CONTENT_CAP:
-                return t
-            # only a file with MORE content is truncated: a file of exactly
-            # CONTENT_CAP chars would otherwise be reported truncated with
-            # 'continue with offset 1' - an endless re-read of the same content.
-            # Compare BYTES: stat() counts bytes, len(t) counts chars - on UTF-8
-            # text with non-ASCII chars the char count is smaller and a complete
-            # file would look truncated.
-            total = p.stat().st_size
-            if total <= len(t.encode("utf-8", "replace")):
-                return t
-            i = t.rfind("\n")
-            if i > 0:
-                t, nxt = t[:i], t[:i].count("\n") + 2  # next FULL line after the cut
-            else:
-                nxt = 1  # no complete line in the first CONTENT_CAP chars
-            return t + f"\n…[truncated, {total} bytes total - continue with offset {nxt}]"
-        sel, chars, more = [], 0, False
-        for i, line in enumerate(f):
-            if i < off - 1:
-                continue
-            if lim and i > off - 1 + lim - 1:  # one line past the request: "is there more?"
-                more = True
-                break
-            chars += len(line)
-            if chars > CONTENT_CAP:  # the char cap wins over an oversized limit
-                break
-            sel.append(line.rstrip("\n"))
+    try:
+        with p.open(errors="replace") as f:
+            head = f.read(8192)  # bounded sniff: a NUL byte in the first 8 KB means binary
+            if "\x00" in head:
+                return (f"error: {p} looks binary - not a text file "
+                        "(use look for images, bash for file info)")
+            f.seek(0)
+            if off == 1 and not lim:
+                t = f.read(CONTENT_CAP)  # bounded: a huge file is never fully loaded
+                if len(t) < CONTENT_CAP:
+                    return t
+                # only a file with MORE content is truncated: a file of exactly
+                # CONTENT_CAP chars would otherwise be reported truncated with
+                # 'continue with offset 1' - an endless re-read of the same content.
+                # Compare BYTES: stat() counts bytes, len(t) counts chars - on UTF-8
+                # text with non-ASCII chars the char count is smaller and a complete
+                # file would look truncated.
+                if total <= len(t.encode("utf-8", "replace")):
+                    return t
+                i = t.rfind("\n")
+                if i > 0:
+                    t, nxt = t[:i], t[:i].count("\n") + 2  # next FULL line after the cut
+                else:
+                    nxt = 1  # no complete line in the first CONTENT_CAP chars
+                return t + f"\n…[truncated, {total} bytes total - continue with offset {nxt}]"
+            sel, chars, more = [], 0, False
+            for i, line in enumerate(f):
+                if i < off - 1:
+                    continue
+                if lim and i > off - 1 + lim - 1:  # one line past the request: "is there more?"
+                    more = True
+                    break
+                chars += len(line)
+                if chars > CONTENT_CAP:  # the char cap wins over an oversized limit
+                    break
+                sel.append(line.rstrip("\n"))
+    except OSError as e:  # vanished file mid-read, permission flip, etc.
+        return f"error: cannot read {p}: {e.strerror or e}"
     if stop_hit(stop):  # the lines are cheap, but the turn may have been aborted
         return "[aborted]"
     if not sel:
@@ -260,7 +265,7 @@ def atomic_write(p, text, mode=None):
         except OSError:
             pass
         raise
-def write_file(path, content, stop=None):
+def write_file(path, content, stop=None, append=False):
     if stop_hit(stop):
         return "[aborted]"
     p = Path(path).expanduser()
@@ -271,25 +276,39 @@ def write_file(path, content, stop=None):
         cur = cur.parent
     p.parent.mkdir(parents=True, exist_ok=True)
     with file_lock(p):  # flock serializes inter- AND intra-process; one lock layer
-        atomic_write(p, content)
+        if append and p.exists():
+            try:  # append mode keeps the existing bytes: read + new content in one write
+                s = p.read_text(errors="replace")
+            except OSError:
+                s = ""
+            atomic_write(p, s + content)
+        else:
+            atomic_write(p, content)
     return "ok"
-def edit_file(path, old, new):
+def edit_file(path, old, new, replace_all=False):
+    """Replace one unique occurrence (default) or every occurrence of old with new."""
     if not old:
         return "error: old text must not be empty"
     p = Path(path).expanduser()
     if p.is_dir():
         return f"error: {p} is a directory"
-    try:
-        size = p.stat().st_size  # size first: never load a huge file just to reject it
-    except OSError:
-        size = 0  # no file yet (create on write): no cap applies
-    if size > EDIT_MAX_BYTES:
-        return (f"error: {p} is {size // (1024 * 1024)} MB, edit_file cap is "
-                f"{EDIT_MAX_BYTES // (1024 * 1024)} MB - use bash (sed/awk) for large files")
     with file_lock(p):  # flock serializes inter- AND intra-process; read+count+write as one critical section
+        try:
+            size = p.stat().st_size  # inside the lock: no race between check and read
+        except OSError:
+            size = 0  # no file yet (create on write): no cap applies
+        if size > EDIT_MAX_BYTES:
+            return (f"error: {p} is {size // (1024 * 1024)} MB, edit_file cap is "
+                    f"{EDIT_MAX_BYTES // (1024 * 1024)} MB - use bash (sed/awk) for large files")
         s = p.read_text(errors="replace")
+        if replace_all:
+            k = s.count(old)
+            if k == 0:
+                return "error: old text not found"
+            atomic_write(p, s.replace(old, new))
+            return diff_view(s, old, new, count=k)
         if (k := s.count(old)) != 1:
-            return f"error: old text found {k}x (exactly 1 required)"
+            return f"error: old text found {k}x (exactly 1 required; use replace_all for more)"
         atomic_write(p, s.replace(old, new))
     return diff_view(s, old, new)
 

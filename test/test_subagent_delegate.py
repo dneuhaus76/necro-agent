@@ -121,7 +121,6 @@ def test_worker_prompt_names_the_real_toolset():
 
 def test_worker_prompt_carries_the_shared_rules():
     from modules.ui.subagent import RULES
-    from modules.core.agent import Agent
     ag = _worker_prompt_agent()
     p = ag._worker_prompt("M", ag.subagent_tools(1))
     assert RULES in p  # grep-not-cat, oldText, bias for action, guard
@@ -133,6 +132,7 @@ def test_worker_prompt_has_skills_hint():
     """the skills index lives in the agent home; a rooted join dropped it and the
     hint never appeared. The hint is a pointer line (path + load rules)."""
     import os
+
     from modules.ui.subagent import SKILLS_INDEX, subagent_prompt
     # a missing index stays silent (lean prompt for projects without skills)
     assert "Skills: " not in subagent_prompt("M", "/w", skills_index="/nope/INDEX.md")

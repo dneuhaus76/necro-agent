@@ -3,19 +3,16 @@
 Read: test/test_probe_google.py, test/test_tg_busy.py, test/conftest.py
       modules/core/probe.py, modules/io/tg.py
 """
-import json
-import http.client
 import sys
 import time
 from pathlib import Path
-from urllib.parse import urlparse
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from modules.core import probe  # noqa: E402
-from modules.io import tg  # noqa: E402
-import pytest  # noqa: E402
+import pytest
 
+from modules.core import probe
+from modules.io import tg
 
 # ---------------------------------------------------------------------------
 # 1. probe._google_get: narrow except → KeyError propagates
@@ -74,9 +71,10 @@ def test__bigmoe_model_info_narrow_except_keyerror_propagates(monkeypatch):
         def close(self):
             pass
 
-    # _conn returns (conn, urlparse_result, token) - need urlparse result with .path
+    # _conn returns (conn, urlparse_result, token) - need both .path AND .hostname
     class FakeUrl:
         path = "/api/info"
+        hostname = "example.com"  # guard requires a hostname; KeyError test is about getresponse()
 
     def fake_conn(base, timeout, token=None):
         conn = FakeConn()
@@ -140,7 +138,6 @@ def test_loop_backoff_and_stderr_on_error(monkeypatch, capsys):
     (6, 12, 24, 48 s) and every retry must log the exception type to stderr.
     A silent poller would hide a dead token or a network outage forever."""
     import conftest
-    from modules.io import tg
 
     sleeps = []
 

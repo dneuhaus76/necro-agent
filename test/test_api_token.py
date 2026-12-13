@@ -1,9 +1,10 @@
 """Tests for modules/io/api.py – token_ok (security) and local_ip (cache/fallback)."""
-import sys, os
+import os
+import sys
+
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "modules"))
 
 from modules.io import api
-
 
 # --- token_ok: constant-time token check ---
 

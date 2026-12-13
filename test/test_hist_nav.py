@@ -6,7 +6,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from modules.ui.keys import KeyHandler  # noqa: E402
+from modules.ui.keys import KeyHandler
 
 
 class FakeApp(KeyHandler):

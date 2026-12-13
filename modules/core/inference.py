@@ -1,9 +1,15 @@
 """NECRO inference HTTP layer: connection handling + SSE stream parsing.
 Pure functions of (base, body) - no App state; the caller passes the connection
 list so abort() can close in-flight requests (main stream + swarm sub-requests)."""
-import http.client, json, os
+import http.client
+import json
+import os
+import sys
 from urllib.parse import urlparse
+
 from modules.core import providers
+
+
 class HTTPError(RuntimeError):
     """Non-200 response. status: the HTTP status code (4xx = definitive
     rejection -> non-retryable; 5xx = transient server fault -> retryable,
@@ -131,7 +137,9 @@ def assistant_msg(text, calls):
 
 def sse_events(resp):
     """Yield the parsed JSON objects of an OpenAI-compatible SSE stream (skips
-    comment/keep-alive lines, [DONE] and malformed chunks)."""
+    comment/keep-alive lines, [DONE] and malformed chunks). Malformed chunks are
+    counted per response so provider problems stay debuggable without spamming."""
+    bad = 0
     for raw in resp:
         raw = raw.strip()
         if not raw.startswith(b"data:") or raw[5:].strip() == b"[DONE]":
@@ -139,4 +147,8 @@ def sse_events(resp):
         try:
             yield json.loads(raw[5:])
         except ValueError:
-            continue
+            bad += 1
+            if bad <= 3:  # a few samples are enough to spot the pattern
+                print(f"necro: sse malformed chunk skipped ({raw[:80]!r})", file=sys.stderr)
+    if bad > 3:
+        print(f"necro: sse {bad} malformed chunks total", file=sys.stderr)

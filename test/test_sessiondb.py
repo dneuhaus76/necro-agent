@@ -5,7 +5,7 @@ collapsed onto one identity), duplicate content, compact simulation
 (rows leaving the context are marked compacted, not deleted), and recall()."""
 import json
 
-from modules.core.sessiondb import SessionDB, _SCHEMA, PRUNE_DAYS
+from modules.core.sessiondb import _SCHEMA, PRUNE_DAYS, SessionDB
 
 
 def _db(tmp_path):
@@ -205,6 +205,7 @@ def test_close_is_idempotent_and_context_manager_closes(tmp_path):
     """close() must be repeatable (signal/finally paths) and the context manager
     must release the handle: a closed connection raises ProgrammingError."""
     import sqlite3
+
     import pytest
     db = SessionDB(str(tmp_path / "close.db"))
     db.close()

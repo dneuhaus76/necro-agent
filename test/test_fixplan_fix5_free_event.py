@@ -68,7 +68,6 @@ def test_worker_wakes_on_free_event(api):
     t_release.start()
 
     # enqueue a peer turn while busy; measure how fast the worker reacts after release
-    import queue as _q
     deadline_seen = {}
 
     def feed():  # push one task directly into the worker's queue

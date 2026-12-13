@@ -1,5 +1,4 @@
 """optional per-server access tokens (cfg 'auth')."""
-import json
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 

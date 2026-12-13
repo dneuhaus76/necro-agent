@@ -1,6 +1,4 @@
 """Telegram stranger routing (whitelist -> stranger_q, alert + 'f u')."""
-import threading
-import time
 
 from modules.io.tg import TelegramBot
 
@@ -163,7 +161,6 @@ def test_help_shows_reference():
 
 
 def test_help_in_tab_completion():
-    import necro
     app = _app()
     app.key("/h")
     app.key("\t")
@@ -224,6 +221,7 @@ def test_rate_limit_per_chat_independent():
 def test_rate_limit_allows_after_gap():
     """Flood guard: message after the gap passes again."""
     import time as _t
+
     from modules.io.tg import TG_RATE_MIN_GAP_S
     b = _bot(["111"])
     b._route({"update_id": 30, "message": {
@@ -252,6 +250,7 @@ def test_rate_limit_dropped_message_gets_notice():
 def test_rate_limit_nag_is_guarded():
     """Nag guard: repeated fast messages get at most one notice per TG_NAG_MIN_GAP_S."""
     import time as _t
+
     from modules.io.tg import TG_NAG_MIN_GAP_S
     b = _bot(["111"])
     sent = []

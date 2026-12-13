@@ -60,7 +60,7 @@ def test_consult_prompts_have_guard():
 def test_skills_hint_reaches_both_prompts(tmp_path):
     """A skills index the model never hears about is a dead feature. The hint is
     a pointer line (path + load rules), hermetic test via a tmp index."""
-    from modules.ui.subagent import skills_hint, SKILLS_INDEX
+    from modules.ui.subagent import SKILLS_INDEX, skills_hint
     idx = str(tmp_path / "INDEX.md")
     open(idx, "w").write("- demo: trig -> /s/demo/SKILL.md\n")
     h = skills_hint(idx)

@@ -44,7 +44,8 @@ RUN apt-get update && apt-get install -yqq --no-install-recommends \
     python3-html2text python3-markdown \
     # --- Test & Qualität ---
     python3-pytest python3-cryptography \
-    && pip3 install --break-system-packages curl_cffi Pillow \
+    # pinned versions: reproducible builds, no silent supply-chain drift on rebuild
+    && pip3 install --break-system-packages "curl_cffi==0.17.1" "Pillow==13.0.0" \
     && ARCH=$(dpkg --print-architecture) \
     && curl -fsSLo /usr/local/bin/supercronic \
         "https://github.com/aptible/supercronic/releases/download/${SUPERCRONIC_VERSION}/supercronic-linux-${ARCH}" \

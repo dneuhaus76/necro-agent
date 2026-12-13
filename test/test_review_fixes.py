@@ -13,7 +13,7 @@ import threading
 import time
 
 from modules.core import probe
-from modules.core.agent import Agent, CONSULT_TRIM
+from modules.core.agent import CONSULT_TRIM, Agent
 from modules.core.sessiondb import SessionDB
 from modules.io import tools
 

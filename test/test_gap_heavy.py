@@ -3,16 +3,12 @@ Note: tg.field and tools.pump (x2) are nested closures - not importable directly
 They are exercised indirectly via send_file / run_bash / run_grep."""
 import json
 import os
-import sqlite3
 import tempfile
 import threading
-import pytest
 
-from modules.io import tg as tg_mod
 from modules.core import sessiondb
-from modules.ui import view, keys
-from modules.ui.render import cw, sw
-
+from modules.io import tg as tg_mod
+from modules.ui import keys, view
 
 # ---- TelegramBot: send_pre, typing, send_md, download ----
 
@@ -98,7 +94,17 @@ def test_download_success(monkeypatch):
     bot = tg_mod.TelegramBot("testtoken")
     bot._api = lambda method, **p: {"ok": True, "result": {"file_path": "docs/test.txt"}}
     class FakeResp:
-        def read(self): return b"file content"
+        """Minimal urlopen stand-in. read() must honour a size argument because
+        download() streams in chunks; calling it without arguments returns the rest."""
+        def __init__(self):
+            self._buf = b"file content"
+
+        def read(self, n=-1):
+            if n is None or n < 0:
+                data, self._buf = self._buf, b""
+                return data
+            chunk, self._buf = self._buf[:n], self._buf[n:]
+            return chunk
         def __enter__(self): return self
         def __exit__(self, *a): pass
     monkeypatch.setattr("urllib.request.urlopen", lambda url, timeout=60: FakeResp())
@@ -223,6 +229,27 @@ def test_input_lines_wrapped():
     lines, row, col = view.ViewMixin.input_lines(v, " ", 20)
     assert len(lines) > 1
     assert row > 0
+
+def test_input_lines_echo_follows_selection_without_render():
+    """The prompt mirror tracks menu_sel directly - no render side effect.
+    Regression: the echo came from app.menu_echo, set by menu_block AFTER draw()
+    built the input line, so ↑/↓ left the previous entry on screen (▸ /clear,
+    prompt stuck at /cd) until some unrelated event forced a redraw."""
+    v = StubView()
+    v.buf, v.cur = "/c", 2
+    v.menu, v.menu_sel = ["/branch", "/cd", "/clear", "/compact"], 3
+    lines, _, _ = view.ViewMixin.input_lines(v, " ", 80)
+    assert lines[0].endswith("/compact")  # echo = selected entry's first word
+    v.menu_sel = 2  # ↑ moves the selection; same call must show /clear now
+    lines, _, _ = view.ViewMixin.input_lines(v, " ", 80)
+    assert lines[0].endswith("/clear")
+
+def test_input_lines_no_menu_shows_buf():
+    """Menu closed: the typed text shows as-is with the '›' marker."""
+    v = StubView()
+    v.buf, v.cur, v.menu = "/cd", 3, None
+    lines, _, _ = view.ViewMixin.input_lines(v, " ", 80)
+    assert lines[0].startswith("›") and lines[0].endswith("/cd")
 
 
 # ---- keys.tab_complete / keys.mouse (KeyHandler class) ----

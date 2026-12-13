@@ -27,11 +27,11 @@ def _hits():
 
 
 def test_recall_block_has_own_kind(env):
-    """The Agent must create kind 'recall', not 'tool' - the UI branches on it."""
-    from modules.core.agent import Agent
+    """The dispatcher must create kind 'recall', not 'tool' - the UI branches on it."""
+    from modules.core.agent import ToolDispatcher
 
-    assert Agent._kind({"name": "recall"}) == "recall"
-    assert Agent._kind({"name": "bash"}) == "tool"
+    assert ToolDispatcher._kind({"name": "recall"}) == "recall"
+    assert ToolDispatcher._kind({"name": "bash"}) == "tool"
 
 
 def test_recall_head_shows_query_and_hit_count(env):

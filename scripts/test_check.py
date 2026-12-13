@@ -39,7 +39,7 @@ def parse_summary(text):
         if mm:
             counts[key] = int(mm.group(1))
     # Failure ids: lines like "FAILED test/test_x.py::test_name - reason"
-    failures = re.findall(r"^(?:FAILED|ERROR)\s+(\S+)(?:\s+-\s+(.*))?$", text, re.M)
+    failures = re.findall(r"^(?:FAILED|ERROR)\s+(\S+)(?:\s+-\s+(.*))?$", text, re.MULTILINE)
     out = []
     for nodeid, reason in failures[:MAX_FAILURES]:
         out.append(f"{nodeid} - {reason.strip()}" if reason else nodeid)
@@ -80,6 +80,13 @@ def main():
     LOG_DIR.mkdir(exist_ok=True)
     log_path = LOG_DIR / f"pytest_{time.strftime('%Y%m%d_%H%M%S')}.log"
     log_path.write_text(text, encoding="utf-8")
+    # retention: keep the newest 50 logs so long-running setups cannot fill the disk
+    old_logs = sorted(LOG_DIR.glob("pytest_*.log"), key=lambda p: p.name)[:-50]
+    for _p in old_logs:
+        try:
+            _p.unlink()
+        except OSError:
+            pass  # best effort: a locked file must not fail the run
 
     summary_line, counts, failures = parse_summary(text)
     ok = p.returncode == 0 and counts["failed"] == 0 and counts["errors"] == 0

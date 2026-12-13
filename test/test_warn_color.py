@@ -7,8 +7,6 @@ necro.cfg key "colors": {"warn": <index>} overrides it (SSOT = core.palette).
 """
 import threading
 
-import pytest
-
 
 def _plain(lines):
     import re
@@ -82,7 +80,6 @@ def test_max_steps_notice_renders_orange(tmp_path, monkeypatch):
 
     app = necro.App.__new__(necro.App)
     app.tg = None
-    from modules.core import palette as p
     from modules.ui.render import WARN
 
     class _CallAgent:  # every step returns a tool call -> loop hits the cap

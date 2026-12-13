@@ -1,5 +1,4 @@
 """Ctrl-C: idle -> clear session (like /clear), busy -> abort the turn."""
-import threading
 
 import pytest
 

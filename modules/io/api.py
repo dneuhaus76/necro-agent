@@ -1,16 +1,28 @@
 """Peer API: a tiny local HTTP server so sibling NECRO instances can delegate
 full agent turns to each other. Ephemeral port (bind 0), discovery via /tmp/necro/necro-{id}.json,
 token auth from the discovery file. One-shot: the prompt runs as a normal turn in the peer's UI."""
-import json, os, queue, secrets, socket, sys, threading, time, weakref
+import dataclasses
+import json
+import os
+import queue
+import secrets
+import socket
+import sys
+import threading
+import time
+import weakref
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from modules.io import tools
+
 from modules.core import supervisor
+from modules.io import tools
+
+# SSOT for the peer-turn timeout default - single definition, not a duplicate literal.
+from modules.bootstrap.settings import DEFAULT_PEER_TURN_TIMEOUT_S
+
 # own subdir so the host only needs to mount /tmp/necro (not all of /tmp)
 PEER_DIR = Path(os.environ.get("NECRO_PEER_DIR", "/tmp/necro"))
-# Last-resort default only - settings SSOT (bootstrap.settings) is authoritative.
-DEFAULT_PEER_TURN_TIMEOUT_S = int(os.environ.get("NECRO_DEFAULT_PEER_TURN_TIMEOUT", "600"))
 
 
 def _ensure_peer_dir():
@@ -23,23 +35,80 @@ def _ensure_peer_dir():
         print(f"necro: peer-dir-chmod ({type(e).__name__}: {e})", file=sys.stderr)
 
 
-def _peer_timeout_default():
-    """Default peer-turn timeout in seconds: settings SSOT first, module fallback second."""
+_RESOLVED = False  # resolve-once guard: after the first resolution nothing re-reads settings
+_CFG_INJECTED = False  # startup injected hop caps via set_peer_cfg(): explicit flag, not a value sentinel
+_DEFAULT_MAX_HOPS = 1        # import-time defaults: resolve only fills values still equal to them
+_DEFAULT_SUBAGENTS = False   # (a monkeypatched or legal non-default value is never overwritten)
+_PEER_TIMEOUT_CACHED = None  # cached timeout default (int), filled on first resolution
+
+
+def _resolve_once():
+    """Resolve peer config from the settings SSOT exactly once per process.
+
+    Caches the timeout default and fills the hop caps (PEER_MAX_HOPS /
+    PEER_TURN_SUBAGENTS) unless startup already injected them via set_peer_cfg().
+    Later calls are free. A direct global patch by tests always wins: after
+    resolution reads use the CURRENT module globals, never a frozen copy."""
+    global _RESOLVED, _CFG_INJECTED, _PEER_TIMEOUT_CACHED, PEER_MAX_HOPS, PEER_TURN_SUBAGENTS
+    if _RESOLVED:
+        return
     try:
-        from modules.bootstrap import settings as _settings_mod
         from pathlib import Path as _P
+
+        from modules.bootstrap import settings as _settings_mod
         # __file__ is api.py (in modules/io/), so parents[2] would be wrong; use the repo root next to necro.py instead
         sdir = _P(os.environ.get("NECRO_SCRIPT_DIR", str(_P(__file__).resolve().parents[3])))
-        return int(_settings_mod.build_settings(sdir).peer_turn_timeout_s)
+        st = _settings_mod.build_settings(sdir)
     except Exception as e:  # minimal env (tests): keep the standalone default
         print(f"necro: timeout-default-fallback ({type(e).__name__}: {e})", file=sys.stderr)
-        return DEFAULT_PEER_TURN_TIMEOUT_S
+        return
+    finally:
+        _RESOLVED = True
+    if not _CFG_INJECTED and PEER_MAX_HOPS == _DEFAULT_MAX_HOPS:  # fill only while untouched; set_peer_cfg (production) always wins over settings
+        PEER_MAX_HOPS = int(st.peer_max_hops)
+    if not _CFG_INJECTED and PEER_TURN_SUBAGENTS == _DEFAULT_SUBAGENTS:
+        PEER_TURN_SUBAGENTS = bool(st.peer_turn_subagents)
+    _PEER_TIMEOUT_CACHED = int(st.peer_turn_timeout_s)
+
+
+def _peer_timeout_default():
+    """Default peer-turn timeout in seconds. Resolved once (settings SSOT), then
+    returned from the cache - no config re-read per call."""
+    global _PEER_TIMEOUT_CACHED
+    if _PEER_TIMEOUT_CACHED is None:
+        _resolve_once()
+    return DEFAULT_PEER_TURN_TIMEOUT_S if _PEER_TIMEOUT_CACHED is None else _PEER_TIMEOUT_CACHED
 
 
 # backwards-compatible alias used by tests; live value resolved through _peer_timeout_default() at call time.
 PEER_TURN_TIMEOUT_FALLBACK = DEFAULT_PEER_TURN_TIMEOUT_S
-OWN_ID = None  # set by PeerAPI.__init__ - unique per instance, PID is not (containers share PIDs)
-_LIVE = weakref.WeakSet()  # running instances; close_all() stops what a test forgot
+_LIVE = weakref.WeakSet()  # running instances; close_all() stops what a test forgot (tracks instances, not per-instance state)
+
+
+# Per-process peer state lives in module-level containers. One instance per
+# process is the intended use; tests may patch these attributes directly -
+# internal code reads them at call time, so a patched value always wins.
+OWN_ID = None  # own instance id; set by PeerAPI.__init__
+_ALIVE_CACHE = {}  # {(ip, port): (alive, ts)} - TTL cache like peer_busy()
+_PEER_BUSY = {}  # {id: (busy, ts)} - cached busy status for listing/routing
+_LIST_CACHE = {"sig": None, "ts": 0.0, "out": []}  # discovery list cache
+_PEER_FAILURE_SINCE = {}  # {path_str: timestamp} - first-seen failure for the grace period
+
+
+def _own_id():
+    """Own instance id as a module attribute (a patched value wins)."""
+    return globals().get("OWN_ID")
+
+
+def _claim_ttl():
+    """Claim TTL; PEER_CLAIM_TTL is the single source."""
+    g = globals().get("PEER_CLAIM_TTL")
+    if isinstance(g, int) and not isinstance(g, bool):
+        return g
+    return PEER_CLAIM_TTL_DEFAULT
+
+
+
 def token_ok(headers, token):
     """Constant-time token check. The peer API may bind 0.0.0.0, and a byte-wise
     '!=' leaks the token prefix through response timing. Bytes, so a non-ASCII
@@ -60,7 +129,7 @@ def local_ip():
         except OSError:
             return "127.0.0.1"  # not cached: a transient failure must not stick
     return _LOCAL_IP
-_ALIVE_CACHE = {}  # {(ip, port): (alive, ts)} - peer_instances() runs 2-3x per step
+# alive TTL cache; peer_instances() runs 2-3x per step
                    # (peer_refresh + _tool_peer); an uncached blocking health check per
                    # cross-container peer (2 s timeout each) added up to ~8-24 s of
                    # latency PER STEP with 4 peers. TTL cache like peer_busy().
@@ -68,11 +137,14 @@ ALIVE_TTL = 5  # seconds - liveness is a hint, not a contract (same as PEER_BUSY
 PEER_BUSY_WAIT_MAX_S = 30.0  # hard cap for waiting on a local turn to release busy (safety net; the event normally wakes us instantly)
 CACHE_MAX = 64  # bound memory: evict expired entries above this size
 def _evict_expired(cache: dict, ttl: float, now: float) -> None:
-    """Drop expired entries when the cache grows past CACHE_MAX (bounded memory)."""
+    """Same bounded-memory eviction as _evict_expired_floats; values are (x, ts) tuples."""
     if len(cache) < CACHE_MAX:
         return
     for k in [k for k, (_, ts) in cache.items() if now - ts >= ttl]:
         del cache[k]
+    while len(cache) >= CACHE_MAX:  # nothing expired? drop the oldest entry (bounds memory regardless of TTL)
+        oldest = min(cache, key=lambda k: cache[k][1])
+        del cache[oldest]
 def _evict_expired_floats(cache: dict, ttl: float, now: float) -> None:
     """Same bounded-memory eviction as _evict_expired, but values are plain timestamps."""
     if len(cache) >= CACHE_MAX:  # evict BEFORE insert so the map never grows past CACHE_MAX
@@ -86,11 +158,13 @@ def _http_alive(ip, port, token, timeout=2):
     Only SUCCESS is cached for ALIVE_TTL s; a failed check is NOT cached (see below)
     so the caller's grace-period logic sees consecutive failures."""
     now = time.time()
-    _evict_expired(_ALIVE_CACHE, ALIVE_TTL, now)
-    c = _ALIVE_CACHE.get((ip, port))
+    cache = _ALIVE_CACHE
+    _evict_expired(cache, ALIVE_TTL, now)
+    c = cache.get((ip, port))
     if c is not None and now - c[1] < ALIVE_TTL:
         return c[0]
     try:
+        import urllib.error  # explicit: the except clause below needs it for HTTPError (urllib.request imports it too)
         import urllib.request
         req = urllib.request.Request(f"http://{ip}:{port}/api/health",
                                      headers={"X-Necro-Token": token})
@@ -98,15 +172,17 @@ def _http_alive(ip, port, token, timeout=2):
             if r.status == 200:
                 _ALIVE_CACHE[(ip, port)] = (True, now)
                 return True
-    except Exception:
+    except urllib.error.HTTPError as e:  # an HTTP answer (even non-200) means the peer process runs: alive, not down
+        _ALIVE_CACHE[(ip, port)] = (True, now)
+        return True
+    except Exception:  # URLError/Timeout/OSError: no answer -> peer unreachable
         pass
     # a failed check is NOT cached: the caller's grace-period logic (PEER_GRACE_PERIOD)
     # must see consecutive failures, and a transient blip must not stick for ALIVE_TTL
     return False
-_PEER_FAILURE_SINCE = {}  # {path_str: timestamp} - first-seen failure for grace period; bounded via _evict_expired (same strategy as _ALIVE_CACHE) to prevent unbounded growth when many short-lived containers fail
+# PEER_FAILURE_SINCE is a plain timestamp map: bounded via _evict_expired_floats, same strategy as _ALIVE_CACHE
 
 PEER_GRACE_PERIOD = 30  # seconds of consecutive failures before hard-unlinking a cross-container peer
-_LIST_CACHE = {"sig": None, "ts": 0.0, "out": []}
 LIST_TTL = 1.5  # seconds - peer_instances() runs 2-3x per step (~29 ms each with
                 # 4 peers); cache the discovery result while the file set is unchanged
 def _list_sig():
@@ -199,7 +275,6 @@ def peer_health(inst, timeout=2):
             return bool(json.loads(r.read()).get("busy")), None
     except Exception as e:
         return False, f"{type(e).__name__}: {e}"
-_PEER_BUSY = {}  # {id: (busy, ts)} - cached busy status for listing/routing
 PEER_BUSY_TTL = 5  # seconds - the status is a hint, not a contract
 def peer_busy(inst, timeout=1):
     """Cached busy status of a peer (TTL PEER_BUSY_TTL) for the tool description
@@ -220,12 +295,17 @@ def peer_busy(inst, timeout=1):
 # directly. When my child X calls Y, X notifies me (its parent) via /api/claim
 # and I exclude Y from my peer list while Y's turn runs. Module-global (like
 # OWN_ID): per-process state of THIS instance.
-_PEER_CLAIMS = {}  # {child_id: (claimer_id, ts)}
-_PEER_CLAIMS_LOCK = threading.Lock()
-PEER_CLAIM_TTL = 900  # s - backstop for a crashed claimer; PeerAPI.__init__ re-derives it
+# PEER_CLAIM_TTL is the single TTL source: external readers and tests may patch
+# it, _claim_ttl() honors a patched global first.
+PEER_CLAIM_TTL_DEFAULT = 900  # s - backstop for a crashed claimer; PeerAPI.__init__ re-derives it
                       # from the peer turn timeout (+ 600) so a long peer turn does not
                       # drop its own claim mid-flight (was hard-coded 900 s < 3600 s cfg
                       # peer_turn_timeout_s -> a live claim went stale while the turn still ran)
+
+
+_PEER_CLAIMS = {}  # {child_id: (claimer_id, ts)} - grandchild claims of THIS instance
+_PEER_CLAIMS_LOCK = threading.Lock()  # guards _PEER_CLAIMS
+PEER_CLAIM_TTL = PEER_CLAIM_TTL_DEFAULT  # compat global: default/floor value, read by external users and tests
 def peer_set_claim(child_id, claimer_id, op="claim"):
     """Record (claim) or drop (release) a grandchild claim on THIS instance."""
     with _PEER_CLAIMS_LOCK:
@@ -239,9 +319,10 @@ def peer_excluded_ids():
     list via discovery anyway). Stale entries are removed here (the function is
     called on every peer call, so this is the natural cleanup point - without
     it a crashed claimer would leak its entry forever, unbounded growth)."""
+    ttl = _claim_ttl()
     now = time.time()
     with _PEER_CLAIMS_LOCK:
-        stale = [c for c, (_, ts) in _PEER_CLAIMS.items() if now - ts >= PEER_CLAIM_TTL]
+        stale = [c for c, (_, ts) in _PEER_CLAIMS.items() if now - ts >= ttl]
         for c in stale:
             del _PEER_CLAIMS[c]
         return set(_PEER_CLAIMS)
@@ -261,13 +342,13 @@ def peer_claim(inst, child_id, op="claim", timeout=2, attempts=None):
     for attempt in range(attempts):
         try:
             req = urllib.request.Request(f"http://{host}:{inst['port']}/api/claim",
-                                         json.dumps({"child": child_id, "op": op, "from": OWN_ID}).encode(),
+                                         json.dumps({"child": child_id, "op": op, "from": _own_id()}).encode(),
                                          {"Content-Type": "application/json", "X-Necro-Token": inst.get("token", "")})
             with urllib.request.urlopen(req, timeout=timeout) as r:
                 if r.status == 200:
                     return True
-        except Exception:
-            pass
+        except Exception as e:  # best-effort op, but silence hid real failures
+            print(f"necro: peer_{op} failed ({type(e).__name__}: {e})", file=sys.stderr)
         # short pause between attempts; the caller is already past its turn result
         if attempt + 1 < attempts:
             time.sleep(0.5)
@@ -307,7 +388,7 @@ def peer_prompt(inst, task, timeout=None, hops=1, budget_left=None):
         timeout = min(fb, budget_left + 30) if budget_left is not None else fb  # chain budget wins when set
     # cwd travels with the task: the peer resolves relative paths against its own
     # dir otherwise, and a silent wrong file is worse than a failed call
-    body = {"task": task, "from": OWN_ID, "hops": hops, "cwd": os.getcwd()}
+    body = {"task": task, "from": _own_id(), "hops": hops, "cwd": os.getcwd()}
     if budget_left is not None:
         body["budget_left"] = budget_left
     req = urllib.request.Request(f"http://{host}:{inst['port']}/api/prompt",
@@ -330,8 +411,11 @@ PEER_TURN_SUBAGENTS = False
 
 
 def set_peer_cfg(tools, max_hops, subagents):
-    """One config point: necro.py registers the live tool list and hop caps."""
-    global TOOLS, PEER_MAX_HOPS, PEER_TURN_SUBAGENTS
+    """One config point: necro.py registers the live tool list and hop caps.
+    Explicit startup injection - counts as resolved so nothing re-reads settings."""
+    global TOOLS, PEER_MAX_HOPS, PEER_TURN_SUBAGENTS, _RESOLVED, _CFG_INJECTED
+    _CFG_INJECTED = True  # lazy resolve must not overwrite the injected values
+    _RESOLVED = True  # injected values win; no lazy resolve afterwards
     TOOLS = tools
     PEER_MAX_HOPS = max_hops
     PEER_TURN_SUBAGENTS = subagents
@@ -344,6 +428,7 @@ def peer_turn_tools(hops):
     (bounded, no tools). delegate: only when PEER_TURN_SUBAGENTS is on - a peer
     that pulls in a third server blocks the caller for the whole sub-run.
     Local turns are unchanged."""
+    _resolve_once()  # free after first call: reads then use the current globals
     names = {t["function"]["name"] for t in TOOLS}
     keep = set(names) - {"delegate", "peer"}
     if hops < PEER_MAX_HOPS:
@@ -384,8 +469,9 @@ def peer_refresh():
     ps = []
     try:
         excl = peer_excluded_ids()
+        oid = _own_id()
         ps = [x for x in peer_instances()  # not myself (PID is not unique across containers)
-              if x["id"] != OWN_ID and x["id"] not in excl]
+              if x["id"] != oid and x["id"] not in excl]
     except Exception as e:
         print(f"necro: peer discovery failed: {type(e).__name__}: {e}", file=sys.stderr)
     def _line(p):
@@ -410,18 +496,20 @@ def peer_status_loop(app):
     """Delayed peer status for the Peer-API line (like the model probe in
     the header): first check after 3 s, then every 30 s; the line is green (ACCENT)
     while a peer is online, neutral (MUTED) otherwise. Redraws only on state change.
-    The block is read from app on every iteration - /clear//new replaces it."""
+    The block is read from app on every iteration - /clear//new replaces it.
+    Ends ONLY at app quit (app.quit): app.stop is the per-turn abort flag (set by
+    Esc/^c, cleared again at turn start) and must never kill this loop for good."""
     from modules.ui.render import ACCENT, MUTED
-    stop = getattr(app, "stop", None)  # optional: tests use an app without stop
 
     def _stopped():
-        return stop is not None and stop.is_set()
+        return bool(getattr(app, "quit", False))  # tests build an app without quit: stays alive
 
     last, last_blk = None, None
     time.sleep(3)  # first check after 3 s
     while not _stopped():  # stop with the app: no polling after shutdown
         try:
-            ps = [x for x in peer_instances() if x["id"] != OWN_ID]
+            oid = _own_id()
+            ps = [x for x in peer_instances() if x["id"] != oid]
         except Exception:
             ps = []
         state = tuple(sorted(x["id"] for x in ps))
@@ -449,15 +537,18 @@ class PeerAPI:
         self.model, self.url = model, url
         # tool names, not schemas: the caller routes by capability, not by signature
         self.tools_list = list(tools_list or [])
-        global OWN_ID, PEER_CLAIM_TTL
         self.app = app
         _ensure_peer_dir()  # import stays side-effect free; the instance owns directory creation
         self.peer_turn_timeout = _peer_timeout_default() if peer_turn_timeout is None else peer_turn_timeout
         # claim backstop must outlive the longest peer turn (peer_turn_timeout) + queue wait,
-        # else a live claim goes stale mid-flight (was hard-coded 900 s < 3600 s cfg)
-        PEER_CLAIM_TTL = max(PEER_CLAIM_TTL, self.peer_turn_timeout + 600)
+        # else a live claim goes stale mid-flight. The floor comes from PEER_CLAIM_TTL_DEFAULT
+        # so short turns cannot shrink it below the default. One instance per process: the
+        # global is the single storage.
+        self.peer_claim_ttl = max(PEER_CLAIM_TTL_DEFAULT, self.peer_turn_timeout + 600)
         self.id = os.urandom(4).hex()
-        OWN_ID = self.id  # self-identity for sibling filtering (PID is not unique across containers)
+        global OWN_ID, PEER_CLAIM_TTL
+        OWN_ID = self.id
+        PEER_CLAIM_TTL = self.peer_claim_ttl  # single TTL source for _claim_ttl() and external readers
         self.token = os.urandom(12).hex()
         self._stop = threading.Event()  # close(): lets the worker thread end
         self.host = host
@@ -647,7 +738,11 @@ def _make_handler(api):
                 task = d.get("task", "")
                 frm = d.get("from") or "?"  # sender's id (own id would be a lie)
                 hops = d.get("hops", 1)  # hop number of the receiving turn
+                if not isinstance(hops, int) or isinstance(hops, bool):
+                    return self._ok(400, {"error": "hops must be an integer"})
                 budget_left = d.get("budget_left")  # remaining chain wall-clock
+                if not isinstance(budget_left, (int, float)) or isinstance(budget_left, bool):
+                    return self._ok(400, {"error": "budget_left must be a number"})
                 cwd = d.get("cwd") or ""  # caller dir - relative paths must mean the same thing
             except ValueError:
                 return self._ok(400, {"error": "invalid JSON"})

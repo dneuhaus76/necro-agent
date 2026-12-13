@@ -5,6 +5,7 @@ screen after the turn ends (the user sees a braille char instead of the prompt).
 import os
 
 import pytest
+
 from modules.ui import view as view_mod
 
 

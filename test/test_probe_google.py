@@ -8,7 +8,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from modules.core import probe  # noqa: E402
+from modules.core import probe
 
 BASE = "https://generativelanguage.googleapis.com/v1beta/openai/"
 NATIVE = {"name": "models/gemini-3.5-flash-lite", "version": "3.5-flash-lite-07-2026",

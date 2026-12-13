@@ -56,7 +56,7 @@ def test_info_text_shows_the_server_state():
 
 class _Models(BaseHTTPRequestHandler):
     """Minimal /v1/models answer (llama.cpp model_manager shape)."""
-    def do_GET(self):  # noqa: N802 (http.server API)
+    def do_GET(self):
         body = json.dumps({"data": [{"id": "Qwen3.8-27B-Swift", "created": 1794924338,
                                      "architecture": {"input_modalities": ["text"],
                                                       "output_modalities": ["text"]},

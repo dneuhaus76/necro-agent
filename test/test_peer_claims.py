@@ -38,15 +38,15 @@ def test_claim_set_release_and_ttl():
         assert "D" not in api._PEER_CLAIMS
 
 
-def test_claim_ttl_tracks_turn_timeout():
-    """F1: PEER_CLAIM_TTL must outlive the longest peer turn, else a live claim
-    goes stale mid-flight. PeerAPI.__init__ re-derives it as peer_turn_timeout + 600."""
+    """F1: the per-instance claim TTL must outlive the longest peer turn, else a
+    live claim goes stale mid-flight. PeerAPI.__init__ re-derives it as
+    peer_turn_timeout + 600 - written to api.PEER_CLAIM_TTL, the single TTL source."""
     from modules.io import api
     old = api.PEER_CLAIM_TTL
     try:
         # a long peer turn (3600 s) must not drop its own claim at 900 s
-        api.PeerAPI(FakeApp(), host="127.0.0.1", port=0, peer_turn_timeout=3600)
-        assert api.PEER_CLAIM_TTL >= 3600 + 600
+        p = api.PeerAPI(FakeApp(), host="127.0.0.1", port=0, peer_turn_timeout=3600)
+        assert p.peer_claim_ttl == api.PEER_CLAIM_TTL >= 3600 + 600
     finally:
         api.PEER_CLAIM_TTL = old
 
@@ -57,8 +57,8 @@ def test_claim_ttl_keeps_floor_for_short_turns():
     from modules.io import api
     old = api.PEER_CLAIM_TTL
     try:
-        api.PeerAPI(FakeApp(), host="127.0.0.1", port=0, peer_turn_timeout=60)
-        assert api.PEER_CLAIM_TTL >= 900  # floor kept, not 60 + 600 = 660
+        p = api.PeerAPI(FakeApp(), host="127.0.0.1", port=0, peer_turn_timeout=60)
+        assert p.peer_claim_ttl == api.PEER_CLAIM_TTL >= 900  # floor kept, not 60 + 600 = 660
     finally:
         api.PEER_CLAIM_TTL = old
 
@@ -78,7 +78,6 @@ class FakeApp:
 
     def add(self, kind, text="", color=None):
         self.messages.append({"role": kind, "content": text})
-        return None
 
     def db_sync(self):
         pass
@@ -205,7 +204,6 @@ def test_peer_claim_single_shot_by_default(api, monkeypatch):
     assert len(calls) == 1
 
 
-import time
 
 
 def _wait_for(pred, timeout=5.0):

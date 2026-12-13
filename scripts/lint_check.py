@@ -41,6 +41,12 @@ def lint(paths, tool=None):
     if not tool:
         return {"ok": False, "error": "no linter found (install ruff or flake8)",
                 "findings": [], "summary": "no linter available"}
+    # validate paths at the boundary: no shell involved, but a leading '-' would be
+    # parsed as an option by the linter (option injection), so reject it explicitly
+    bad = [str(p) for p in paths if not str(p).strip() or str(p).startswith("-")]
+    if bad:
+        return {"ok": False, "error": f"invalid path argument(s): {bad}",
+                "findings": [], "summary": "usage error"}
     cmd = [tool] + list(paths)
     if tool == "ruff":
         cmd += ["--output-format", "concise"]

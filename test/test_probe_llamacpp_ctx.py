@@ -43,7 +43,7 @@ HOSTED = {
 
 class _Server(BaseHTTPRequestHandler):
     """Routes: /v1/models -> list answer; /v1/models/<id> -> 404 (llama.cpp has no single route)."""
-    def do_GET(self):  # noqa: N802
+    def do_GET(self):
         if self.path == "/v1/models":
             body = json.dumps({"data": [LLAMACPP, HOSTED]}).encode()
             self.send_response(200)

@@ -1,5 +1,7 @@
 """Tests for modules/core/templates.py – expand() function."""
-import sys, os
+import os
+import sys
+
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "modules"))
 
 from core.templates import TEMPLATES, expand

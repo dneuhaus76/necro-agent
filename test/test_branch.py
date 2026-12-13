@@ -14,9 +14,9 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-import necro  # noqa: E402
-from modules.core.context import user_points, branch_to  # noqa: E402
-from modules.ui.keys import KeyHandler  # noqa: E402
+import necro
+from modules.core.context import branch_to, user_points
+from modules.ui.keys import KeyHandler
 
 
 def _msgs(*roles):

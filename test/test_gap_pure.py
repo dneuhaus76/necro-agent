@@ -1,12 +1,9 @@
 """Tier A gap tests: pure functions, no mocks (or trivial monkeypatch).
 Covers: context.py, providers.py, swarm.py, render.py (fg/bg/chunks), subagent.py, view.py git_branch."""
-import pytest
 
-from modules.core import context, providers, palette
+from modules.core import context, providers
 from modules.io import swarm
-from modules.ui import render, subagent
-from modules.ui import view
-
+from modules.ui import render, subagent, view
 
 # ---- context.py ----
 

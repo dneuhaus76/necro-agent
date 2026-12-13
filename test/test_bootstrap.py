@@ -5,7 +5,14 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from modules.bootstrap.config import cap, cap_key, flag_setting, int_setting, load_cfg, num
+from modules.bootstrap.config import (
+    cap,
+    cap_key,
+    flag_setting,
+    int_setting,
+    load_cfg,
+    num,
+)
 
 
 def test_int_setting_env_wins(monkeypatch):

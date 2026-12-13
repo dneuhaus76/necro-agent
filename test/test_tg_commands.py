@@ -10,9 +10,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-import necro  # noqa: E402
-from modules.io import tg  # noqa: E402
-from modules.io.tg import TelegramBot  # noqa: E402
+import necro
+from modules.io import tg
+from modules.io.tg import TelegramBot
 
 
 def _bot():

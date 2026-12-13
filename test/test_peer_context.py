@@ -28,7 +28,6 @@ class FakeApp:
 
     def add(self, kind, text="", color=None):
         self.messages.append({"role": kind, "content": text})
-        return None
 
     def db_sync(self):
         pass
@@ -57,7 +56,7 @@ def _fixture(tmp_path, monkeypatch):
 def _post(p, task, frm="other", timeout=10):
     req = urllib.request.Request(
         f"http://127.0.0.1:{p.port}/api/prompt",
-        json.dumps({"task": task, "from": frm}).encode(),
+        json.dumps({"task": task, "from": frm, "budget_left": 600}).encode(),
         {"Content-Type": "application/json", "X-Necro-Token": p.token})
     with urllib.request.urlopen(req, timeout=timeout) as r:
         return r.status, json.loads(r.read())
@@ -95,7 +94,7 @@ def test_peer_turn_unknown_sender(tmp_path, monkeypatch):
     app.reply = "ok"
     req = urllib.request.Request(
         f"http://127.0.0.1:{p.port}/api/prompt",
-        json.dumps({"task": "task"}).encode(),
+        json.dumps({"task": "task", "budget_left": 600}).encode(),
         {"Content-Type": "application/json", "X-Necro-Token": p.token})
     with urllib.request.urlopen(req, timeout=10) as r:
         assert r.status == 200

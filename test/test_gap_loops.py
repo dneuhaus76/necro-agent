@@ -3,10 +3,8 @@ Covers: tools.stop_hit, tools.wait_slices.
 Note: turn.ticker and tools.pump (x2) are nested closures - not top-level functions.
 They are exercised indirectly via run_bash/run_grep/turn() and cannot be imported directly."""
 import threading
-import pytest
 
 from modules.io import tools
-
 
 # ---- stop_hit ----
 

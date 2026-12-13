@@ -8,17 +8,12 @@ Six fixes verified here:
 6.  run_bash killpg fallback: OSError from killpg falls back to p.kill().
 """
 import json
-import os
-import queue
-import signal
 import threading
-import time
 
 import pytest
 
 from modules.io import api as api_mod
 from modules.io import tools
-
 
 # ---------------------------------------------------------------------------
 # Helpers for handler-level tests (no real socket)

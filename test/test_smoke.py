@@ -7,6 +7,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
+
 # ---------------------------------------------------------------------------
 # 1. All modules importable
 # ---------------------------------------------------------------------------
@@ -145,6 +146,7 @@ def test_tool_ssot_constants():
     """the bash timeout + tool output cap are configured once (io.tools) and reused
     (run_bash default, grep cap, agent timeout notes, tool description)."""
     import inspect
+
     from modules.io import tools
     assert inspect.signature(tools.run_bash).parameters["timeout"].default == tools.BASH_TIMEOUT
     assert tools.cap_text("short") == "short"

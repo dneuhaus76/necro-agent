@@ -1,8 +1,6 @@
 """peer_status_loop - first check after 3 s, then 30 s loop; the Peer-API
 line is green (ACCENT) while a peer is online, neutral (MUTED) otherwise."""
-import json
 import os
-import tempfile
 import threading
 
 import pytest
@@ -134,3 +132,74 @@ def test_new_session_replaces_block(env, monkeypatch):
     assert not t.is_alive()
     assert old_blk.color == necro.ACCENT     # colored before /new
     assert new_blk.color == necro.ACCENT     # recolored after /new (same state)
+
+
+def test_turn_abort_does_not_kill_loop(env, monkeypatch):
+    """app.stop is the per-turn abort flag (Esc/^c sets it, turn start clears it) -
+    the status loop must survive a set/clear cycle and still color blocks after /new.
+    Regression: the old code read app.stop as shutdown signal, so one mid-turn abort
+    killed the 30 s loop for good; the Peer-API line then stayed MUTED forever."""
+    necro, peer_dir = env
+    blk1 = FakeBlk()
+    app = FakeApp(blk1)
+    app.stop = threading.Event()   # real App carries this flag; toggle it mid-run
+    inst = [{"id": "peer1", "pid": os.getpid(), "cwd": "/tmp", "port": 1, "token": "t"}]
+    from modules.io import api
+    monkeypatch.setattr(api, "peer_instances", lambda: inst)
+    monkeypatch.setattr(api, "OWN_ID", "self")
+    sleeps = []
+    blk2 = FakeBlk()
+
+    class StopLoop(Exception):
+        pass
+
+    def fake_sleep(s):
+        sleeps.append(s)
+        if len(sleeps) == 10:   # mid-window abort (Esc/^c during a turn)
+            app.stop.set()
+        elif len(sleeps) == 40:  # next turn starts, flag cleared again
+            app.stop.clear()
+        elif len(sleeps) == 50:  # /new between checks: fresh block to color
+            app.peer_blk = blk2
+        if len(sleeps) >= 63:   # after check 1 + full 30 s window + check 2
+            raise StopLoop
+    monkeypatch.setattr(necro.time, "sleep", fake_sleep)
+
+    def target():
+        try:
+            necro.peer_status_loop(app)
+        except StopLoop:
+            pass
+    t = threading.Thread(target=target, daemon=True)
+    t.start()
+    t.join(10)
+    assert not t.is_alive()
+    assert blk2.color == necro.ACCENT  # loop survived the abort and colored /new's block
+
+
+def test_quit_stops_loop(env, monkeypatch):
+    """app.quit (real shutdown) ends the loop - no polling after exit."""
+    necro, peer_dir = env
+    blk = FakeBlk()
+    app = FakeApp(blk)
+    app.quit = False  # real App carries this flag; set it mid-run
+    calls = []
+
+    def fake_sleep(_s):
+        calls.append(1)
+        if len(calls) == 5:   # during the first window: quit (real shutdown)
+            app.quit = True
+        assert len(calls) <= 200, "loop did not stop on quit"
+    monkeypatch.setattr(necro.time, "sleep", fake_sleep)
+
+    errs = []
+
+    def target():
+        try:
+            necro.peer_status_loop(app)
+        except BaseException as e:  # the assert above surfaces here if ignored
+            errs.append(e)
+    t = threading.Thread(target=target, daemon=True)
+    t.start()
+    t.join(10)
+    assert not t.is_alive() and not errs

@@ -6,7 +6,6 @@ import os
 import threading
 
 from modules.io import api as api_mod
-from modules.core import agent as agent_mod
 
 
 class FakeApp:

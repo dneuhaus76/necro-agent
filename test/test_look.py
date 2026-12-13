@@ -9,8 +9,6 @@ context.py or sessiondb.py.
 import base64
 import threading
 
-import pytest
-
 from modules.core.agent import Agent
 from modules.io import tools
 

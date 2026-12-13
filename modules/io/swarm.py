@@ -7,6 +7,8 @@ from collections import Counter
 from urllib.parse import urlparse
 
 from modules.core import providers
+
+
 def from_env(v, base):
     """NECRO_SWARM 'model=url;model=url' -> [{url, model}] (empty url = base).
     No provider field: the env form stays short, the hostname decides (or cfg 'swarm')."""
@@ -73,10 +75,11 @@ def find(name, swarm, base, model):
                       f"use 'name@host', e.g. {name}@" + urlparse(hits[0]["url"]).hostname)
     if hits:
         return hits[0], None
-    best = max(swarm, key=lambda a: difflib.SequenceMatcher(None, name, a["model"]).ratio()) \
-        if swarm else None
+    # compute each ratio once, then pick the best (no double SequenceMatcher work)
+    scored = [(difflib.SequenceMatcher(None, name, a["model"]).ratio(), a) for a in swarm]
+    best_ratio, best = max(scored, key=lambda t: t[0]) if scored else (0.0, None)
     err = f"error: unknown swarm model '{name}' (available: {', '.join(a['model'] for a in swarm)})"
-    if best and difflib.SequenceMatcher(None, name, best["model"]).ratio() > 0.6:
+    if best is not None and best_ratio > 0.6:
         err += f" - did you mean '{best['model']}'?"
     return None, err
 CHECK_ATTEMPTS = 2  # one GET /models can fail transiently - retry before marking offline
@@ -147,12 +150,15 @@ def workers(up, swarm, base=4, cap=8):
     of the availability map - testable without a server."""
     online = sum(1 for a in swarm if up.get((a["url"], a["model"])))
     return min(cap, base + online)
-def check_loop(swarm, on_change=None, delay_env="NECRO_SWARM_CHECK", default_delay=30, auth=None):
+def check_loop(swarm, on_change=None, delay_env="NECRO_SWARM_CHECK", default_delay=30, auth=None, stop_event=None):
     """Availability check (GET /models, 3 s timeout) in a loop; on_change(up) fires when
-    an agent's status flips. Runs forever - start it in a daemon thread.
+    an agent's status flips. Runs until the process ends or `stop_event` is set by the
+    caller at shutdown - start it in a daemon thread.
     auth = optional cfg 'auth' {server: token}."""
     up = {}
     while True:
+        if stop_event is not None and stop_event.is_set():
+            return  # shutdown requested: leave the loop instead of running forever
         new = check_once(swarm, auth)
         if new != up:  # compare first: on_change must not fire on an unchanged status
             up = new
@@ -162,4 +168,12 @@ def check_loop(swarm, on_change=None, delay_env="NECRO_SWARM_CHECK", default_del
             delay = max(1, int(os.environ.get(delay_env, str(default_delay))))
         except ValueError:
             delay = default_delay  # a bad env var must not kill the daemon thread silently
-        time.sleep(delay)
+        if stop_event is not None:
+            # wait in slices so a shutdown during the sleep ends the loop promptly
+            deadline = time.monotonic() + delay
+            while time.monotonic() < deadline:
+                if stop_event.is_set():
+                    return
+                time.sleep(min(0.5, max(0.01, deadline - time.monotonic())))
+        else:
+            time.sleep(delay)

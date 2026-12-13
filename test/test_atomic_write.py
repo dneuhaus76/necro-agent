@@ -1,6 +1,8 @@
 """Tests for modules/io/tools.atomic_write – crash-safe file write."""
-import sys, os, stat
-from pathlib import Path
+import os
+import stat
+import sys
+
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "modules"))
 
 from modules.io.tools import atomic_write

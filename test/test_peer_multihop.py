@@ -79,7 +79,6 @@ class FakeApp:
 
     def add(self, kind, text="", color=None):
         self.messages.append({"role": kind, "content": text})
-        return None
 
     def db_sync(self):
         pass

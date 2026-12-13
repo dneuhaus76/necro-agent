@@ -1,6 +1,17 @@
 """Telegram client for NECRO (long polling, stdlib only)."""
-import hashlib, http.client, json, mimetypes, os, re, tempfile, threading, time, urllib.request
+import hashlib
+import http.client
+import json
+import mimetypes
+import os
+import re
+import tempfile
+import threading
+import time
+import urllib.request
+
 from modules.core import supervisor
+
 # Bot API limits for setMyCommands (name and description); one violated entry
 # rejects the whole request, so the values are clipped instead of sent raw
 TG_DESC_MAX = 256
@@ -9,6 +20,7 @@ TG_INBOX = "/tmp/necro-tg"  # incoming files land here (per-instance subdir with
 TG_RATE_MIN_GAP_S = 2.0  # min seconds between two accepted messages per chat (flood guard)
 STRANGER_Q_MAX = 100  # max pending stranger alerts (bound memory on long-running bots)
 TG_NAG_MIN_GAP_S = 10.0  # min seconds between two "too fast" notices per chat (nag guard)
+TG_DOWNLOAD_MAX_BYTES = 20 * 1024 * 1024  # hard cap for incoming files; streamed, never buffered whole
 class TelegramBot:
     """Long-polling Telegram client (pi-telegram-plus-style): incoming text messages
     become agent turns, the final agent reply is sent back. Stdlib only."""
@@ -20,7 +32,8 @@ class TelegramBot:
         # them through sendRichMessage (Bot API 10.1); off for old clients.
         self.token, self.seen, self.seen_order, self.q, self.fmt = token, set(), [], [], fmt
         self.rich = rich
-        self.whitelist, self.stranger_q = list(whitelist), []
+        # normalize to str once so numeric config IDs match str(chat_id) below
+        self.whitelist, self.stranger_q = [str(x) for x in whitelist], []
         self._last_msg_at = {}  # chat_id -> monotonic ts of last ACCEPTED msg (rate limit)
         self._last_nag_at = {}  # chat_id -> monotonic ts of last "too fast" notice (nag guard)
         supervisor.submit(self._loop, "tg-poll")
@@ -54,7 +67,10 @@ class TelegramBot:
                     offset = 0
                     continue
                 for u in r.get("result") or []:
-                    offset = u["update_id"] + 1
+                    uid = u.get("update_id")
+                    if not isinstance(uid, int):
+                        continue  # malformed update: skip, do not kill the poll loop
+                    offset = uid + 1
                     self._route(u)
                 err_count = 0  # reset on success
             except Exception as e:
@@ -106,7 +122,9 @@ class TelegramBot:
             if path:
                 m = f"[telegram file] {path}" + (f" - {m.strip()}" if m else "")
         if m:
-            from modules.ui.tg_text import normalize_tg_text  # CRLF/CR -> LF, keep as ONE prompt
+            from modules.ui.tg_text import (
+                normalize_tg_text,  # CRLF/CR -> LF, keep as ONE prompt
+            )
             if (norm := normalize_tg_text(m)):
                 self.q.append((norm, chat_id, sender))  # empty after cleanup: nothing to queue
     def stranger(self):
@@ -352,10 +370,12 @@ class TelegramBot:
         fd, tmp = tempfile.mkstemp(suffix=".md", prefix="necro-tg-")
         try:
             os.write(fd, text.encode())
+        finally:
             os.close(fd)
+        try:
             return self.send_file(chat_id, tmp)
         finally:
-            os.unlink(tmp)
+            os.unlink(tmp)  # always drop the temp file after send
     def _inbox_dir(self):
         """Per-instance inbox subdir (0o700): local users cannot plant files here."""
         d = os.path.join(TG_INBOX, hashlib.sha256(self.token.encode()).hexdigest()[:8])
@@ -367,15 +387,44 @@ class TelegramBot:
         try:
             r = self._api("getFile", file_id=file_id)
             fp = (r.get("result") or {}).get("file_path")
-            if not fp:
+            # file_path is untrusted input from the server: reject path traversal,
+            # absolute paths and encoded separators before it enters the URL
+            if not fp or ".." in fp or fp.startswith("/") or "%2e" in fp.lower():
                 return None
             d = self._inbox_dir()
             safe = os.path.basename(name).replace("/", "_")
             dest = os.path.join(d, f"{int(time.time())}_{safe}")
             url = f"https://api.telegram.org/file/bot{self.token}/{fp}"
             try:
-                with urllib.request.urlopen(url, timeout=60) as resp, open(dest, "wb") as f:
-                    f.write(resp.read())
+                with urllib.request.urlopen(url, timeout=60) as resp:
+                    # stream in chunks up to the cap; never buffer an unbounded file.
+                    # open via os.open: 0o600 (downloads may carry secrets), O_EXCL
+                    # so two concurrent downloads cannot clobber each other's file.
+                    # On collision (EEXIST) we do NOT delete anything - the existing
+                    # file belongs to a different download and stays untouched.
+                    try:
+                        fd = os.open(dest, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+                    except FileExistsError:
+                        return None
+                    remaining = TG_DOWNLOAD_MAX_BYTES
+                    try:
+                        with os.fdopen(fd, "wb", closefd=True) as f:
+                            while True:
+                                chunk = resp.read(64 * 1024)
+                                if not chunk:
+                                    break
+                                # check BEFORE write: an oversized file must never
+                                # reach the disk, even for one chunk
+                                if len(chunk) > remaining:
+                                    raise ValueError(f"file exceeds {TG_DOWNLOAD_MAX_BYTES} bytes")
+                                f.write(chunk)
+                                remaining -= len(chunk)
+                    except Exception:  # any stream error: drop the partial file, fail soft
+                        try:
+                            os.unlink(dest)
+                        except OSError:
+                            pass
+                        return None
             except Exception:
                 try:
                     os.unlink(dest)  # no partial download left in TG_INBOX

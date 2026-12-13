@@ -4,11 +4,10 @@ import subprocess
 import sys
 from pathlib import Path
 
-import pytest
-
 import necro
 from modules.core import palette as p
 from modules.core.config import validate
+
 
 def test_is_index_accepts_the_whole_range():
     assert p.is_index(0) and p.is_index(255) and p.is_index(216)
