@@ -4,6 +4,7 @@
 
 [![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-blue.svg)](LICENSE)
 [![Python](https://img.shields.io/badge/Python-3.8%2B-green.svg)](https://www.python.org/)
+[![Version](https://img.shields.io/badge/version-0.1.061-blue.svg)](VERSION)
 [![No dependencies](https://img.shields.io/badge/deps-none-brightgreen.svg)](#quickstart)
 
 **NECRO** is a small, self-contained agent harness for the terminal. It is inspired by
@@ -51,12 +52,12 @@ and returns the final answer. No API wrappers, no prompt-engineering glue, no
 
 ### See it in action
 
-This is a usecase, to control necro with your mobile. For usecase with terminal --> See peering in the terminal
+This is a usecase: control NECRO with your mobile. For the terminal variant see "Peering in the terminal" below.
 >_Trusted = Local LLM / Untrusted = Cloud_
 
 | Telegram → Trusted NECRO → Peer (untrusted container) | What the gif shows |
 |:---:|:---|
-| ![Telegram to peer](_assets/telegram-vpn-mobile-necro.gif) | **The full chain:**<br><br>1. **Telegram** — you send a prompt from your phone. **Trusted NECRO** receives the order, maybe he decide to delegate. Therefore he creates a precise order of my whish before and contact another session.<br>2. **Peer (untrusted container)** — receives the task via `peer`, runs the hard part on a frontier model (e.g. Gemini), and returns the result.<br>3. Info Only: If you have **free tiers**, you don't have that much token to use. In that picture — you see that red error message. In case of errors or timeouts the parent himself will bring the job to end<br><br>The second half is an SSH session into the untrusted container: the peer's UI displays the incoming task in green — proof that the handoff is a real agent turn, not a hidden API call. |
+| ![Telegram to peer](_assets/telegram-vpn-mobile-necro.gif) | **The full chain:**<br><br>1. **Telegram** — you send a prompt from your phone. The **Trusted NECRO** receives the order and decides whether to delegate. It then writes a precise task description and contacts another session.<br>2. **Peer (untrusted container)** — receives the task via `peer`, runs the hard part on a frontier model (e.g. Gemini), and returns the result.<br>3. Info Only: If you have **free tiers**, you don't have that much token to use. In that picture — you see that red error message. In case of errors or timeouts the parent himself will bring the job to end<br><br>The second half is an SSH session into the untrusted container: the peer's UI displays the incoming task in green — proof that the handoff is a real agent turn, not a hidden API call. |
 
 ### One-liner: spin up an untrusted peer
 
@@ -98,7 +99,7 @@ VPS) in under a minute. No Docker, no build step, no package manager.
 
 ```bash
 # 1. Clone or copy the project
-git clone https://github.com/youruser/necro-agent.git ~/necro
+git clone https://github.com/dneuhaus76/necro-agent.git ~/necro
 cd ~/necro
 
 # 2. Make it executable
@@ -203,7 +204,7 @@ lifting; the harness keeps the contexts isolated.
 ## Telegram (drive it from your phone)
 
 NECRO includes a built-in Telegram bot. Send prompts, `/stop`, `/new`, `/compact`,
-`/model`, `/status`, `/help` — from anywhere.
+`/branch`, `/model`, `/status`, `/help` — from anywhere.
 
 Setup: add your bot token and chat-ID whitelist to `necro.cfg`:
 
