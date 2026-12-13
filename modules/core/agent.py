@@ -11,7 +11,6 @@ import os
 import re
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor
 
 from modules.core import inference, supervisor
 from modules.core.helpers import (  # SSOT: pure helpers live in modules.core.helpers
@@ -32,7 +31,6 @@ from modules.core.tool_dispatch import ToolDispatcher  # noqa: F401
 from modules.io import tools
 from modules.io.swarm import find as swarm_find
 from modules.io.swarm import port_open
-from modules.io.swarm import workers as swarm_workers
 from modules.ui.subagent import RULES, progress_head, subagent_prompt
 
 CONSULT_TRIM = 2000  # max chars per message in the consult remote context
@@ -87,6 +85,7 @@ class Agent:
         # look tool: images waiting for the next request. A list, not a single
         # slot - two parallel look calls in one step must not drop one image.
         self._pending_images = []
+        self.dispatcher = ToolDispatcher(self)  # call routing/execution (core.tool_dispatch)
 
     def reset_counters(self):
         """Reset the per-turn delegation counters (called by App.turn before each turn)."""
@@ -840,124 +839,11 @@ class Agent:
     def _tool_edit(self, a, blk):
         return tools.edit_file(a["path"], a.get("old"), a.get("new"), replace_all=bool(a.get("replace_all")))
 
-    _TOOL_FNS = {"bash": _tool_bash, "recall": _tool_recall, "grep": _tool_grep,
-                 "delegate": _tool_delegate, "consult": _tool_consult, "peer": _tool_peer,
-                 "read_file": _tool_read, "write_file": _tool_write, "edit_file": _tool_edit,
-                 "look": _tool_look}
-
-    # arguments a tool cannot work without (tool -> names). The model fills these,
-    # so a missing one is expected input, not a bug: a precise error string beats
-    # a KeyError that escapes and aborts the whole turn.
-    _TOOL_REQUIRED = {
-        "bash": ("command",), "grep": ("pattern",), "recall": ("query",),
-        "read_file": ("path",), "write_file": ("path", "content"),
-        "edit_file": ("path", "old", "new"), "look": ("path",),
-        "delegate": ("model", "task"), "consult": ("model", "question"),
-        # peer: a task-less call would fire an HTTP request with empty text -
-        # the guard returns a precise error string instead (same contract as delegate)
-        "peer": ("task",),
-    }
-
-    @classmethod
-    def _args_of(cls, c):
-        """(args-dict, error) for one tool call - the untrusted boundary of the loop.
-
-        Every field of a call comes from the model: a missing key, a dict instead
-        of a JSON string, a truncated argument block. All of it returns an error
-        string, so one bad call costs one tool result, never the turn."""
-        if not isinstance(c, dict):
-            return None, "error: malformed tool call (not an object)"
-        name = c.get("name")
-        if not isinstance(name, str) or not name:
-            return None, "error: malformed tool call (no tool name)"
-        raw = c.get("args")
-        if raw is None or raw == "":
-            raw = "{}"
-        if isinstance(raw, dict):  # some servers deliver the parsed object
-            a = raw
-        elif isinstance(raw, str):
-            try:
-                a = json.loads(raw)
-            except ValueError:
-                return None, f"error: {name}: arguments are not valid JSON"
-        else:
-            return None, f"error: {name}: arguments must be a JSON object, got {type(raw).__name__}"
-        if not isinstance(a, dict):
-            return None, f"error: {name}: arguments must be a JSON object"
-        for key in cls._TOOL_REQUIRED.get(name, ()):
-            v = a.get(key)
-            if v is None or (isinstance(v, str) and not v.strip()):
-                return None, f"error: {name}: missing '{key}'"
-        return a, None
+    # Tool-call routing lives in core.tool_dispatch; Agent keeps thin delegators
+    # so callers (turn.py, sub-agent loop, tests) keep the same public surface.
 
     def run_tool(self, c, blk=None):
-        a, err = self._args_of(c)
-        if err:
-            return err
-        fn = self._TOOL_FNS.get(c["name"])
-        if fn is None:
-            return f"error: unknown tool {c['name']}"
-        try:
-            return fn(self, a, blk)
-        except MemoryError:
-            raise  # a tool bug must not abort the turn, but OOM is a real system failure
-        except Exception as e:
-            return f"error: {type(e).__name__}: {e}"
-
-    @staticmethod
-    def _kind(c):
-        """Block kind of a tool call. recall gets its own kind so the UI can render it
-        like the thinking line (gutter, italic, ^t toggle) instead of a generic tool."""
-        return "recall" if c["name"] == "recall" else "tool"
-
-    @staticmethod
-    def _brief(c):
-        """One-line preview of a tool call for the tool block head."""
-        try:
-            a = json.loads(c["args"] or "{}")
-        except ValueError:
-            return "?"
-        if not isinstance(a, dict):
-            return "?"
-        if c.get("name") == "read_file":
-            # the range belongs in the head: several targeted reads of one file
-            # must stay distinguishable (pi style 'path:28-47')
-            path = a.get("path") or ""
-            try:
-                off = max(1, int(a.get("offset") or 1))
-                lim = max(0, int(a.get("limit") or 0))
-            except (ValueError, TypeError):
-                return path
-            if off > 1 or lim:
-                path += f":{off}" + (f"-{off + lim - 1}" if lim else "")
-            return path
-        return a.get("command") or a.get("path") or a.get("query") or ""
-
-    def _run_one(self, c, blk=None):
-        """Execute one tool call: tool block, live streaming (bash), truncation.
-        Returns (call, result, ms) - per-tool duration for the trace breakdown."""
-        if blk is None:
-            blk = self.app.add(self._kind(c), f"{c['name']}  {self._brief(c)}")
-        t0 = time.monotonic()
-        res = self.run_tool(c, blk)
-        ms = int((time.monotonic() - t0) * 1000)
-        if not blk.live:  # bash already streamed its output into the block
-            self.app.append(blk, "\n" + res)
-        if len(res) > tools.CONTENT_CAP + 100:  # +100 tolerance for tool-specific markers (read_file continuation)
-            half = tools.CONTENT_CAP // 2
-            res = res[:half] + "\n...[truncated]...\n" + res[-half:]
-        return c, res, ms
+        return self.dispatcher.run_tool(c, blk)
 
     def run_calls(self, calls):
-        """execute the tool calls of one step. Multiple calls run in parallel
-        (ThreadPoolExecutor, max 4 workers) instead of sequentially; the results
-        come back in call order so the tool messages stay aligned with the
-        assistant message. Single calls stay on the calling thread (no pool overhead)."""
-        if len(calls) <= 1:
-            return [self._run_one(c) for c in calls]
-        # blocks are created first (in call order) so the UI shows them in order;
-        # only the tool execution itself runs in parallel
-        blks = [self.app.add(self._kind(c), f"{c['name']}  {self._brief(c)}") for c in calls]
-        # more parallelism when (good) swarm models are online
-        with ThreadPoolExecutor(max_workers=swarm_workers(self.swarm_up, self.swarm)) as ex:
-            return list(ex.map(lambda p: self._run_one(p[0], p[1]), zip(calls, blks)))
+        return self.dispatcher.run_calls(calls)

@@ -11,13 +11,14 @@ they touch app state, swarm routing and the sub-agent loop. This module only
 parses the untrusted call, routes it, and runs it as one UI tool block.
 
 Layer rule: core never imports modules.io.api top-level. The peer tool imports
-it lazily (inside _tool_peer on the Agent). This module therefore imports only
-modules.io.tools (CONTENT_CAP) and stdlib -- no peer import, no cycle."""
+it lazily (inside _tool_peer on the Agent). Like core.agent, this module may
+import io.tools and io.swarm; nothing else from io."""
 import json
 import time
 from concurrent.futures import ThreadPoolExecutor
 
 from modules.io import tools
+from modules.io.swarm import workers as swarm_workers
 
 # arguments a tool cannot work without (tool -> names). The model fills these,
 # so a missing one is expected input, not a bug: a precise error string beats
@@ -124,7 +125,7 @@ class ToolDispatcher:
         if fn is None:
             return f"error: unknown tool {c['name']}"
         try:
-            return fn(self._agent, a, blk)
+            return fn(a, blk)  # map values are bound Agent methods
         except MemoryError:
             raise  # a tool bug must not abort the turn, but OOM is a real system failure
         except Exception as e:
@@ -156,5 +157,5 @@ class ToolDispatcher:
         # only the tool execution itself runs in parallel
         blks = [self._agent.app.add(self._kind(c), f"{c['name']}  {self._brief(c)}") for c in calls]
         # more parallelism when (good) swarm models are online
-        with ThreadPoolExecutor(max_workers=self._agent._swarm_workers()) as ex:
+        with ThreadPoolExecutor(max_workers=swarm_workers(self._agent.swarm_up, self._agent.swarm)) as ex:
             return list(ex.map(lambda p: self._run_one(p[0], p[1]), zip(calls, blks)))

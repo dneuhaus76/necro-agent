@@ -122,11 +122,13 @@ prevents recursion and 409 loops. `subagent_delegate` re-adds `delegate` and
 
 ### Tool Dispatch
 
-`_TOOL_FNS` is a dict of small single-purpose methods per tool (`bash`,
-`grep`, `read_file`, `write_file`, `edit_file`, `recall`, `look`, `delegate`,
-`consult`, `peer`). `run_tool()` parses the args, looks up the function and
-catches errors (`error: ...`). Known tools without a handler → "unknown
-tool". Tool implementations live in `modules/io/tools.py` (see tools.md).
+`ToolDispatcher` (`modules/core/tool_dispatch.py`) holds `_TOOL_FNS`, a dict
+of small single-purpose methods per tool (`bash`, `grep`, `read_file`,
+`write_file`, `edit_file`, `recall`, `look`, `delegate`, `consult`, `peer`).
+Its `run_tool()` parses the args, looks up the function and catches errors
+(`error: ...`). Known tools without a handler → "unknown tool". The Agent owns
+one dispatcher instance and delegates its `run_tool`/`run_calls`. Tool
+implementations live in `modules/io/tools.py` (see tools.md).
 
 ## Turn Trace (Metrics)
 

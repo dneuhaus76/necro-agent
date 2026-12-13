@@ -23,15 +23,20 @@ from modules.ui.render import diff_view
 BASH_TIMEOUT = 120  # s, wall-time cap of the bash tool (SSOT: run_bash default, tool description, timeout notes)
 TOOL_OUT_CAP = 8000  # max chars of tool output sent to the model (bash + grep)
 CONTENT_CAP = 20000  # max chars of file/context content sent to the model (SSOT: read_file,
-                     # tool-result truncation in agent._run_one, MD context load in necro.py)
+                     # tool-result truncation in core.tool_dispatch, MD context load in necro.py)
 EDIT_MAX_BYTES = 8 * 1024 * 1024  # edit_file size cap: read_text loads the whole file into
                                   # RAM - a huge target (wrong path picked by the model) must
                                   # fail with a clear error instead of spiking memory
 GREP_MAX_COUNT = 100  # max matches per file for the grep tool (SSOT: run_grep, tool description)
 GREP_TIMEOUT = 30  # s, wall-time cap of the grep tool (was a hard-coded 30 in subprocess.run)
 def cap_text(o, cap=TOOL_OUT_CAP):
-    """Cut tool output to cap chars with a truncation marker (SSOT for bash + grep)."""
-    return o[:cap] + "\n…[truncated]" if len(o) > cap else o
+    """Cut tool output to cap chars: keep head AND tail (SSOT for bash + grep).
+    Errors and results usually sit at the end - a head-only cut hides them and
+    costs another round trip. The marker names the omitted size."""
+    if len(o) <= cap:
+        return o
+    half = cap // 2
+    return o[:half] + f"\n…[{len(o) - cap} chars omitted]\n" + o[-half:]
 def run_bash(command, stop, on_line=None, timeout=BASH_TIMEOUT):
     """Run a shell command, streaming output lines via on_line (live display).
     the join runs in short slices so a stop flag kills a long-running command
@@ -129,19 +134,14 @@ def run_grep(pattern, path=".", stop=None, ignore_case=False, context=0):
     ignore_case/context are optional model args: -i and -C N."""
     if not pattern:  # guard: an empty pattern matches every line of every file
         return "error: grep: missing 'pattern'"
-    cmd = ["rg", "-n", "--max-count", str(GREP_MAX_COUNT)]
+    ctx = ["-C", str(min(context, 10))] if context > 0 else []  # cap: a huge -C would blow the output cap anyway
+    if shutil.which("rg"):
+        cmd = ["rg", "-n", "--max-count", str(GREP_MAX_COUNT)] + ctx
+    else:  # fallback for systems without ripgrep (flag names differ)
+        cmd = ["grep", "-rnE"] + ctx
     if ignore_case:
         cmd.append("-i")
-    if context > 0:
-        cmd += ["-C", str(min(context, 10))]  # cap: a huge -C would blow the output cap anyway
     cmd += ["--", pattern, path or "."]
-    if not shutil.which("rg"):  # fallback for systems without ripgrep
-        cmd = ["grep", "-rnE"]
-        if ignore_case:
-            cmd.append("-i")
-        if context > 0:
-            cmd += ["-C", str(min(context, 10))]
-        cmd += ["--", pattern, path or "."]
     p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                          stderr=subprocess.DEVNULL, text=True, errors="replace",
                          start_new_session=True)

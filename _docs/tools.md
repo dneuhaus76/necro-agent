@@ -1,8 +1,9 @@
 # NECRO – Core Tools
 
 The file/shell/image tools live in `modules/io/tools.py` (pure functions, no
-App state); dispatch and result handling live in `modules/core/agent.py`
-(`_TOOL_FNS`, `run_tool()`, `_run_one()`, `run_calls()`).
+App state); dispatch and result handling live in `modules/core/tool_dispatch.py`
+(`ToolDispatcher`: the tool map, required-args table, `run_tool()`, `_run_one()`,
+`run_calls()`; `Agent` keeps thin delegators with the same names).
 
 ## Constants (SSOT in modules/io/tools.py)
 
@@ -30,7 +31,8 @@ App state); dispatch and result handling live in `modules/core/agent.py`
   timeout path).
 - stderr is merged into stdout; the model sees
   `<output>\n[timeout after 120 s]` / `[aborted]` + `[exit N]`.
-- Output is capped at `TOOL_OUT_CAP` with a `…[truncated]` marker.
+- Output is capped at `TOOL_OUT_CAP`: first half + `…[N chars omitted]` +
+  last half. Errors and results usually sit at the end, so both ends survive.
 - Each call starts in the process working dir (`cd` does not persist); the
   harness re-checks the cwd afterwards (bash may have changed it).
 
@@ -114,7 +116,7 @@ App state); dispatch and result handling live in `modules/core/agent.py`
 3. `os.replace(tmp, target)` — atomic on the same filesystem: readers see
    either the old or the new file, never a partial one.
 
-## Result truncation (agent._run_one)
+## Result truncation (tool_dispatch._run_one)
 
 Every tool result longer than `CONTENT_CAP + 100` is cut to the first half +
 `…[truncated]…` + the last half, so the model keeps both ends of a large

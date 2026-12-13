@@ -150,7 +150,11 @@ def test_tool_ssot_constants():
     from modules.io import tools
     assert inspect.signature(tools.run_bash).parameters["timeout"].default == tools.BASH_TIMEOUT
     assert tools.cap_text("short") == "short"
-    assert tools.cap_text("x" * (tools.TOOL_OUT_CAP + 1)).endswith("[truncated]")
+    o = tools.cap_text("H" * 500 + "M" * (tools.TOOL_OUT_CAP) + "T" * 500)
+    # head and tail survive the cut - errors sit at the end
+    assert o.startswith("HHHH")
+    assert o.endswith("TTTT")
+    assert "chars omitted" in o
 
 
 def test_content_cap_ssot(tmp_path):
