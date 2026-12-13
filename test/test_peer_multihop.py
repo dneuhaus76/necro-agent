@@ -238,7 +238,9 @@ def test_tool_peer_filters_frm_and_routes_idle(api, monkeypatch):
 
     monkeypatch.setattr(api_mod, "peer_prompt", fake_prompt)
     monkeypatch.setattr(api_mod, "peer_health", lambda x, timeout=2: (False, None))
-    # peer_max_hops=2: this test IS the multi-hop case (a peer turn calls a peer)
+    # routing test: lift the recent-dispatch guard (task "t" repeats on purpose);
+    # peer_max_hops=2 - this test IS the multi-hop case (a peer turn calls a peer)
+    monkeypatch.setattr("modules.core.helpers._peer_recent_guard", lambda *a, **k: None)
     ag = agent_mod.Agent(app, "http://x/v1", 5, [], [], [], {}, "", "", peer_max_hops=2)
     # local turn: no frm filter, B busy -> idle C is picked
     assert ag.run_tool({"name": "peer", "args": {"task": "t"}}) == "done"

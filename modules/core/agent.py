@@ -13,11 +13,13 @@ import threading
 import time
 
 from modules.core import inference, supervisor
+from modules.core import helpers as _helpers_mod  # patchable module ref for the peer guard (tests monkeypatch THIS)
 from modules.core.helpers import (  # SSOT: pure helpers live in modules.core.helpers
     DELEG_STEPS,
     RETRY_ATTEMPTS,  # re-exported for tests that patch agent_mod.RETRY_*
     ReplyError,
     _peer_call_dedup,
+    _peer_recent_guard,
     content_of,
     parse_reply,
     retry_call,
@@ -79,6 +81,10 @@ class Agent:
         # peer AND delegate AND consult simultaneously (per-channel dedup keys
         # are in different namespaces and never collide across channels)
         self._collab_intent = {}  # type: dict[str, str]  # sha1(task) -> channel name
+        # recent-dispatch memory for the peer tool (see helpers._peer_recent_guard):
+        # catches SEQUENTIAL duplicates - in-flight dedup only fires while the first
+        # call is still running, so a lead that re-emits a finished task would redo it.
+        self._peer_recent = {}  # type: dict[tuple[str, str], float]
         self._precheck_cache = {}  # {(url, model): (up: bool, ts: float)} - 10s TTL
         self._cur_ep = None  # (base, model) of the running sub-agent loop, None = main agent
         self.peer_max_hops = peer_max_hops  # dispatch guard: peer_turn_tools() hides the tool, this refuses it
@@ -796,6 +802,12 @@ class Agent:
             peer_claim(parent, p["id"], "claim")
         # cross-channel deconfliction: same task already running on delegate/consult?
         if (err := self._collab_intent_check(a["task"], "peer")):
+            return err
+        # sequential re-dispatch guard: the same task to the SAME peer is refused
+        # for PEER_RECENT_TTL even after the first call finished. In-flight dedup
+        # only catches parallel duplicates - a lead that emitted the finished task
+        # again (observed with 3x identical calls) would otherwise redo it forever.
+        if (err := _helpers_mod._peer_recent_guard(self._peer_recent, self._peer_inflight_guard, p["id"], a["task"])):
             return err
         # dedup an identical in-flight peer call (same target + same task)
         # - the model sometimes emits it twice in one step and run_calls fires both

@@ -2,15 +2,49 @@
 No App state - the caller passes the connection list / inflight dicts.
 Extracted from agent.py so the Agent class keeps one responsibility:
 orchestration of a turn (tool loop, delegation, peer routing)."""
+import hashlib
 import http.client
 import json
+import re
 import threading
+import time as _time_mod  # monotonic clock for the recent-dispatch guard (no agent.time patching here)
 
 # Patch-target note for tests: retry_call() reads time and these two constants from
 # THIS module at call time (via a lazy import of modules.core.agent, which re-exports
 # them). Monkeypatching agent_mod.RETRY_MAX_WAIT alone has no effect - patch helpers'
 # own attribute instead. The sys.modules-style indirection exists so the retry loop can
 # be driven with a fake clock in tests without importing necro.py at module load time.
+
+# recent peer dispatch memory: (peer id, task fingerprint) -> monotonic ts. Bounded;
+# guards against re-dispatching the same task to the same peer after the first call
+# finished (in-flight dedup alone only catches PARALLEL duplicates).
+PEER_RECENT_TTL = 120.0
+PEER_RECENT_MAX = 64
+
+
+def _task_fingerprint(task):
+    """Normalized identity of a task text: lowercase, only [a-z0-9] kept (umlauts and
+    punctuation dropped), capped at 240 chars. Two renderings of the same instruction
+    hash together despite small wording/format drift."""
+    norm = re.sub(r"[^a-z0-9]+", "", str(task).lower())[:240]
+    return hashlib.sha1(norm.encode()).hexdigest()
+
+
+def _peer_recent_guard(recent, guard, pid, task):
+    """Return an error string when (pid, fingerprint) was dispatched within
+    PEER_RECENT_TTL; otherwise record the dispatch and return None."""
+    key = (pid, _task_fingerprint(task))
+    now = _time_mod.monotonic()
+    with guard:
+        ts = recent.get(key)
+        if ts is not None and now - ts < PEER_RECENT_TTL:
+            return (f"error: this task was already dispatched to peer {pid} "
+                    f"{int(now - ts)}s ago - do NOT dispatch it again; wait for the result")
+        recent[key] = now
+        if len(recent) > PEER_RECENT_MAX:  # cap: drop the oldest entries
+            for k in sorted(recent, key=recent.get)[:len(recent) - PEER_RECENT_MAX]:
+                del recent[k]
+    return None
 RETRY_ATTEMPTS = 8  # max model requests before giving up (tests may monkeypatch this)
 RETRY_MAX_WAIT = 10  # cap of exponential backoff, seconds (tests may monkeypatch this)
 # max model requests inside one sub-agent (delegate) loop
