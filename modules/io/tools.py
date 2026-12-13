@@ -308,7 +308,13 @@ def edit_file(path, old, new, replace_all=False):
             atomic_write(p, s.replace(old, new))
             return diff_view(s, old, new, count=k)
         if (k := s.count(old)) != 1:
-            return f"error: old text found {k}x (exactly 1 required; use replace_all for more)"
+            # recovery hint in the error: weak models burn a round trip guessing
+            # why an anchor missed. "found 0x" must not suggest replace_all.
+            if k == 0:
+                return (f"error: old text found 0x - read_file {p} and copy old from it;"
+                        " whitespace and indentation must match exactly")
+            ln = s[:s.find(old)].count("\n") + 1
+            return f"error: old text found {k}x, first at line {ln} (exactly 1 required - extend old or use replace_all)"
         atomic_write(p, s.replace(old, new))
     return diff_view(s, old, new)
 
