@@ -61,6 +61,8 @@ jobs:
     if: always()
     runs-on: ubuntu-latest
     steps:
+      # Chat id must be a human/group chat, not the bot's own user id.
+      # The bot's own id returns HTTP 403 and curl exits with 22.
       - name: Send Telegram Status
         env:
           TG_TOKEN: ${{ secrets.TG_TOKEN }}
