@@ -13,7 +13,7 @@ import time
 # Fallback list used only when the App does not provide SLASH_CMDS (tests that
 # build an App without __init__). The real SSOT lives in necro.py.
 _FALLBACK_SLASH_CMDS = ("/help", "/status", "/quit", "/clear", "/new", "/model", "/cd",
-                        "/review", "/test", "/plan", "/branch")
+                        "/review", "/test", "/plan", "/tree")
 
 
 def word_bounds(buf, cur):
@@ -27,7 +27,7 @@ class KeyHandler:
     """Key handling for the App (mixin): expects the App state (buf, cur, rx,
     menu, history, ...) and the App methods ins/submit/abort to exist."""
     def key(self, c):
-        # /branch list menu open: Enter confirms, 'd' deletes the selected line,
+        # /tree list menu open: Enter confirms, 'd' deletes the selected line,
         # Esc closes; any other key closes the menu and is handled normally
         # (typing must not be eaten)
         if getattr(self, "branch_menu", None):
@@ -106,9 +106,10 @@ class KeyHandler:
             return False
         item = self.menu[self.menu_sel]
         start, word = word_bounds(self.buf, self.cur)
-        if word.startswith("@") or (word.startswith("/") and word.count("/") == 1):
-            # command / skill: trailing space keeps typing flowing. Only a single-slash
-            # word is an internal command - '/home/doc' is a path and must keep its prefix.
+        if word.startswith("@") or (word.startswith("/") and item.startswith("/")):
+            # command / skill: trailing space keeps typing flowing. Candidates
+            # starting with '/' are commands; a single-slash path word ('/wo')
+            # completes file candidates - it must keep the typed prefix.
             full, extra = item, " "
         else:  # file name: keep the typed directory part ('/home/', 'sub/'), like tab_complete()
             typed_dir = word[:word.rfind("/") + 1] if "/" in word else ""
@@ -161,10 +162,15 @@ class KeyHandler:
         start, word = word_bounds(b, cur)
         if not word:
             return
-        if word.startswith("/") and word.count("/") == 1:  # internal command
+        if word.startswith("/") and (word.count("/") == 1 or word == "/"):
+            # internal command - but only when a command actually matches. A
+            # non-matching '/x' is an absolute path: fall through to the file
+            # branch below, which completes it against '/' ('/et' -> 'etc/').
             cmds = getattr(self, "SLASH_CMDS", None) or _FALLBACK_SLASH_CMDS
-            self._tab_apply(sorted(c for c in cmds if c.startswith(word)), "", word, start, cur, b, single_extra=" ")
-            return
+            cands = sorted(c for c in cmds if c.startswith(word))
+            if word == "/" or cands:  # '/' alone lists all commands (bash-like)
+                self._tab_apply(cands, "", word, start, cur, b, single_extra=" ")
+                return
         if word.startswith("@"):  # skill pick: TAB cycles/inserts, submit expands '@name'
             names = [n for n, _, _ in getattr(self, "_skills", [])]
             self._tab_apply(sorted(n for n in names if n.startswith(word[1:])), "", word, start, cur, b,
@@ -217,7 +223,7 @@ class KeyHandler:
         if f == "A":
             if self.menu and len(self.menu) > 1:  # dropdown open: up/down pick the entry
                 self.menu_sel = max(0, self.menu_sel - 1)
-            elif getattr(self, "branch_menu", None):  # /branch menu open: arrows select
+            elif getattr(self, "branch_menu", None):  # /tree menu open: arrows select
                 self.branch_sel = max(0, self.branch_sel - 1)
                 self.dirty = True
             else:

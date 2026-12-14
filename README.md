@@ -204,7 +204,7 @@ lifting; the harness keeps the contexts isolated.
 ## Telegram (drive it from your phone)
 
 NECRO includes a built-in Telegram bot. Send prompts, `/stop`, `/new`, `/compact`,
-`/branch`, `/model`, `/status`, `/help` — from anywhere.
+`/tree`, `/model`, `/status`, `/help` — from anywhere.
 
 Setup: add your bot token and chat-ID whitelist to `necro.cfg`:
 

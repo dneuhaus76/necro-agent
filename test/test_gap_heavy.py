@@ -237,7 +237,7 @@ def test_input_lines_echo_follows_selection_without_render():
     prompt stuck at /cd) until some unrelated event forced a redraw."""
     v = StubView()
     v.buf, v.cur = "/c", 2
-    v.menu, v.menu_sel = ["/branch", "/cd", "/clear", "/compact"], 3
+    v.menu, v.menu_sel = ["/tree", "/cd", "/clear", "/compact"], 3
     lines, _, _ = view.ViewMixin.input_lines(v, " ", 80)
     assert lines[0].endswith("/compact")  # echo = selected entry's first word
     v.menu_sel = 2  # ↑ moves the selection; same call must show /clear now
@@ -307,6 +307,29 @@ def test_tab_complete_command(monkeypatch):
     assert len(applied) == 1
     cands = applied[0][0]
     assert "/help" in cands
+
+def test_tab_root_path_fallback(monkeypatch, tmp_path):
+    """'/x' with no matching command completes against the filesystem root."""
+    k = StubKeys()
+    # os.path.split('/sh') already gives ('/', 'sh'); only listdir needs faking
+    monkeypatch.setattr(keys.os, "listdir", lambda d: ["etc", "shared"])
+    k.buf = "/sh"
+    k.cur = 3
+    applied = []
+    def fake_apply(cands, typed_dir, name, start, cur, b, single_extra=""):
+        applied.append((cands, typed_dir))
+    k._tab_apply = fake_apply
+    keys.KeyHandler.tab_complete(k)
+    assert len(applied) == 1 and applied[0] == (["shared"], "/")  # command miss -> path at '/'
+
+def test_tab_command_hit_does_not_fall_through():
+    """'/he' still completes the command '/help', never filesystem paths."""
+    k = StubKeys()
+    k.buf, k.cur = "/he", 3
+    applied = []
+    k._tab_apply = lambda cands, typed_dir, *a, **kw: applied.append((cands, typed_dir))
+    keys.KeyHandler.tab_complete(k)
+    assert len(applied) == 1 and "shared" not in applied[0][0] and "/help" in applied[0][0]
 
 def test_tab_complete_empty_word():
     """TAB with no word before cursor does nothing."""

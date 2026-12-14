@@ -150,13 +150,13 @@ class ViewMixin:
         spin = self.cfg.SPINNER[int(time.time() * 10) % 10] if self.busy else " "
         inp_plain, cur_row, cur_col = self.input_lines(spin, W)
         n_in = len(inp_plain)
-        # /branch list menu: numbered user messages above the hint line (pi-style
+        # /tree list menu: numbered user messages above the hint line (pi-style
         # vertical list). The menu rows take room from the content area, so the
         # whole footer block shifts down by n_menu.
         bm = getattr(self, "branch_menu", None)
         menu_rows = []
         if bm:
-            menu_rows.append(f"\x1b[0;{_render.MUTED}m{fit(' branch from: arrows select · Enter branch · d delete line · Esc close', W)}\x1b[0m")
+            menu_rows.append(f"\x1b[0;{_render.MUTED}m{fit(' tree from: arrows select · Enter cut here · d delete turn · Esc close', W)}\x1b[0m")
             sel = getattr(self, "branch_sel", 0)
             for i, (_, label) in enumerate(bm):
                 txt = fit(f"  {i + 1:>2}. {label}", W)
@@ -164,7 +164,7 @@ class ViewMixin:
                 menu_rows.append(f"{style}{txt}{' ' * max(0, W - sw(txt))}\x1b[0m")
         n_menu = len(menu_rows)
         # dropdown menu (TAB candidates, '@' skills): opens BELOW the input line,
-        # at most 5 rows - it takes room from the content area like the /branch menu
+        # at most 5 rows - it takes room from the content area like the /tree menu
         pm_rows = _render.menu_block(self.menu, self.menu_sel, W) if self.menu else []
         n_pm = len(pm_rows)
         # 2 header lines + 1 separator + footer (hint/sep/input x n_in/menu/sep/cwd/status)
@@ -248,7 +248,7 @@ class ViewMixin:
         right_col = "".join("\x1b[0;%s;%sm%s\x1b[0m" % (c, _render.bg("panel_bg"), t) for t, c in segs)
         right_w = sum(sw(t) for t, _ in segs)  # real width of the colored segments (join spaces not included)
         status = f"\x1b[0;{_render.MUTED};{_render.bg('panel_bg')}m{left}{' ' * max(1, W - sw(left) - right_w)}{right_col}\x1b[0m"
-        y = ch + 4 + n_menu  # first footer line: shifted down by the /branch menu height
+        y = ch + 4 + n_menu  # first footer line: shifted down by the /tree menu height
         hint = f"\x1b[0;{_render.MUTED}m{fit(self.tab_hint, W)}\x1b[0m" if self.tab_hint else ""
         cwd = os.getcwd()
         branch = git_branch()

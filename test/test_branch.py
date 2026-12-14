@@ -1,8 +1,9 @@
-"""/branch - go back in the context history with a selectable menu.
+"""/tree - go back in the context history with a selectable menu.
 
-/branch lists the user messages of the session as a menu: arrows select,
+/tree lists the user messages of the session as a menu: arrows select,
 Enter cuts the context at that point (the next prompt continues there),
-"d" deletes the selected line. /branch <n> jumps directly. All cuts touch
+"d" deletes the whole turn of the selected point (user line + its
+assistant/tool follow-ups). /tree <n> jumps directly. All cuts touch
 the LIVE context only - the session DB keeps the removed rows (compacted=1),
 so recall() still finds them.
 """
@@ -186,12 +187,14 @@ def test_branch_pick_guards():
     assert "busy" in b.info()[0] and len(b.messages) == 3
 
 
-def test_branch_delete_removes_selected_line():
-    a = FakeApp(_msgs("user", "assistant", "user", "assistant"))
+def test_branch_delete_removes_whole_turn():
+    """Delete removes the user line AND its assistant/tool follow-ups up to the
+    next user line - not just the single line."""
+    a = FakeApp(_msgs("user", "assistant+tc", "tool", "assistant", "user", "assistant"))
     necro.App.open_branch_menu(a)
     assert len(a.branch_menu) == 2
-    necro.App.branch_delete(a)  # deletes the first user line
-    assert len(a.messages) == 4 and a.messages[1]["role"] == "assistant"
+    necro.App.branch_delete(a)  # deletes the first turn: user + tool-call chain
+    assert [m["role"] for m in a.messages] == ["system", "user", "assistant"]
     assert "deleted" in a.info()[0]
     # the menu followed: one point left -> closed (nothing to branch from)
     assert a.branch_menu is None
@@ -201,10 +204,11 @@ def test_branch_delete_keeps_menu_while_points_remain():
     a = FakeApp(_msgs("user", "assistant", "user", "assistant", "user", "assistant"))
     necro.App.open_branch_menu(a)
     assert len(a.branch_menu) == 3
-    necro.App.branch_delete(a)
+    necro.App.branch_delete(a)  # deletes the first turn (user + assistant pair)
     assert len(a.branch_menu) == 2 and a.branch_sel == 0  # selection stayed valid
-    necro.App.branch_delete(a)
-    assert a.branch_menu is None and len(a.messages) == 5  # 7 - 2 deleted lines
+    necro.App.branch_delete(a)  # deletes the next turn -> only one point left
+    assert a.branch_menu is None and [m["role"] for m in a.messages] == [
+        "system", "user", "assistant"]
 
 
 def test_branch_delete_guards():
@@ -219,7 +223,7 @@ def test_branch_delete_guards():
 def test_tg_branch_returns_list_and_cuts():
     a = FakeApp(_msgs("user", "assistant", "user", "assistant"))
     txt = necro.App.tg_branch_text(a, "")
-    assert txt.startswith("branch points") and "1." in txt and "2." in txt
+    assert txt.startswith("tree points") and "1." in txt and "2." in txt
     assert necro.App.tg_branch_text(a, "2") == ""  # cut happened silently
     assert len(a.messages) == 4 and a.messages[-1]["role"] == "user"
 
@@ -247,14 +251,14 @@ def test_draw_with_branch_menu_open(env, monkeypatch):
     app.dirty = True
     app.draw()  # must not raise
     text = b"".join(out).decode()
-    assert "branch from:" in text  # the list menu reached the screen
+    assert "tree from:" in text  # the list menu reached the screen
     assert "msg 0" in text and "msg 2" in text  # both user points listed (_msgs numbers by position)
 
 
 def test_branch_is_not_a_turn():
-    for t in ("/branch", "/branch 2"):
+    for t in ("/tree", "/tree 2"):
         assert necro.App._is_turn_text(t) is False
-    assert necro.App._is_turn_text("/branchFoo") is True  # falls through to a turn
+    assert necro.App._is_turn_text("/treeFoo") is True  # falls through to a turn
     assert necro.App._is_turn_text("hello") is True
 
 

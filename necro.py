@@ -130,7 +130,7 @@ HELP_TUI = (
     "  /help            - this reference\n"
     "  /model [name]    - model details / switch model\n"
     "  /compact         - shrink the context (summarise the old part)\n"
-    "  /branch [n]      - go back in the history (menu: Enter branch, d delete line)\n"
+    "  /tree [n]      - go back in the history (menu: Enter branch, d delete line)\n"
     "  /status          - context/token usage (real or labelled estimate)\n"
     "  /tg_menu_update  - push the Telegram command menu\n"
     "  /tg_menu_remove  - clear the Telegram command menu\n"
@@ -143,7 +143,7 @@ HELP_TUI = (
 # SSOT for TAB completion: the slash commands the TUI accepts. Keep in sync with
 # _is_turn_text/submit dispatch below; keys.py reads this list, not its own copy.
 SLASH_CMDS = ("/help", "/status", "/quit", "/clear", "/new", "/model", "/cd",
-              "/review", "/test", "/plan", "/branch", "/compact",
+              "/review", "/test", "/plan", "/tree", "/compact",
               "/tg_menu_update", "/tg_menu_remove")
 # swarm: list of {url, model} agents the main model can delegate tasks to (model name is the identifier).
 # OFF by default - active via NECRO_SWARM ("model=url;model=url", empty = off) or REMOTE (cfg list).
@@ -180,7 +180,7 @@ DB_PATH = db_path()  # SSOT: modules.bootstrap.config.db_path() owns the default
 # inference-server probes extracted to modules/core/probe.py (pure functions of base+model)
 from modules.core import agent as agent_mod  # agent loop (inference + tool execution)
 from modules.core import inference, probe, providers
-from modules.core.context import branch_to, user_points  # /branch context surgery
+from modules.core.context import branch_to, user_points  # /tree context surgery
 from modules.core.templates import TEMPLATES  # /review /test /plan
 from modules.core.templates import expand as template_expand
 from modules.io.tools import CONTENT_CAP  # SSOT: MD context load cap
@@ -427,7 +427,7 @@ class App(KeyHandler, TurnMixin, ViewMixin):
         self.SLASH_CMDS = SLASH_CMDS  # SSOT for keys.py TAB completion (module-level list)
         self._tab_cycle = None  # active cycle list (survives the inserted exact match)
         self.menu, self.menu_sel = None, 0  # horizontal popup menu (TAB candidates)
-        self.branch_menu, self.branch_sel = None, 0  # /branch list menu: [(idx, label)] + selection
+        self.branch_menu, self.branch_sel = None, 0  # /tree list menu: [(idx, label)] + selection
         self._skills = skill_index()  # '@' menu candidates + '@name' expansion paths (static per install)
         self.history, self._hist_i = [], 0  # ↑/↓ prompt history; _hist_i = position (len = present)
         self._queued, self._queued_text, self._queued_block = False, "", None  # queued prompt state
@@ -578,7 +578,7 @@ class App(KeyHandler, TurnMixin, ViewMixin):
                 self.tg.send(chat_id, result)
         supervisor.submit(work, "compact")
 
-    # ---- /branch: context surgery (go back in the history, delete lines)
+    # ---- /tree: context surgery (go back in the history, delete lines)
     @staticmethod
     def _branch_label(t):
         """One-line menu label for a user message (newlines flattened, 70 chars)."""
@@ -596,7 +596,7 @@ class App(KeyHandler, TurnMixin, ViewMixin):
         self.add("info", f'branch: context now ends at "{label}" - the next prompt continues here')
         self.dirty = True
     def open_branch_menu(self):
-        """/branch: list the user messages of this session as a selectable menu
+        """/tree: list the user messages of this session as a selectable menu
         (arrows select, Enter cuts the context there, Esc closes)."""
         if self.busy:
             self.add("info", "branch: busy - wait for the running turn to finish")
@@ -609,8 +609,8 @@ class App(KeyHandler, TurnMixin, ViewMixin):
         self.branch_sel = 0
         self.dirty = True
     def _branch_pick(self, arg):
-        """/branch <n>: cut at the nth point of the user-message list (1-based,
-        same numbering the /branch menu shows)."""
+        """/tree <n>: cut at the nth point of the user-message list (1-based,
+        same numbering the /tree menu shows)."""
         if self.busy:
             self.add("info", "branch: busy - wait for the running turn to finish")
             return
@@ -618,7 +618,7 @@ class App(KeyHandler, TurnMixin, ViewMixin):
         try:
             n = int(arg)
         except ValueError:
-            self.add("info", "usage: /branch [n]  (n = number from the /branch list)")
+            self.add("info", "usage: /tree [n]  (n = number from the /tree list)")
             return
         if not 1 <= n <= len(pts):
             self.add("info", f"branch: no point {n} (have 1..{len(pts)})")
@@ -626,23 +626,27 @@ class App(KeyHandler, TurnMixin, ViewMixin):
         label = self.branch_menu[n - 1][1] if self.branch_menu else pts[n - 1][1]
         self._branch_cut(pts[n - 1][0], label)
     def branch_confirm(self):
-        """Enter while the /branch menu is open: cut the context at the selection."""
+        """Enter while the /tree menu is open: cut the context at the selection."""
         if self.branch_menu:
             i, label = self.branch_menu[self.branch_sel]
             self.branch_menu = None
             self._branch_cut(i, label)
     def branch_delete(self):
-        """'d' while the /branch menu is open: delete the selected user line from
-        the context (the DB keeps it, recall() still finds it). The menu follows:
-        the entry leaves the list and the selection stays valid. With fewer than
-        2 points left the menu closes - nothing to branch from anymore."""
+        """'d' while the /tree menu is open: delete the selected TURN from the
+        context - the user line plus everything it triggered (assistant/tool
+        messages) up to the next user line. The DB keeps the rows, recall() still
+        finds them. The menu follows: the entry leaves the list and the selection
+        stays valid. With fewer than 2 points left the menu closes."""
         if self.busy:
             self.add("info", "branch: busy - wait for the running turn to finish")
             return
         if not self.branch_menu:
             return
         i, label = self.branch_menu[self.branch_sel]
-        self.messages = self.messages[:i] + self.messages[i + 1:]
+        j = i + 1  # scan past this turn's assistant/tool messages to the next user
+        while j < len(self.messages) and self.messages[j].get("role") != "user":
+            j += 1
+        del self.messages[i:j]
         self.db_sync()
         self.ctx_used = 0  # reset: real token count is stale after the delete
         self.scroll = 0
@@ -656,8 +660,8 @@ class App(KeyHandler, TurnMixin, ViewMixin):
             self.add("info", f'branch: deleted "{label}"')
         self.dirty = True
     def tg_branch_text(self, arg):
-        """Telegram /branch: no arg -> numbered list of the user points (the user
-        picks with /branch <n>); arg -> cut at that point. Returns reply text."""
+        """Telegram /tree: no arg -> numbered list of the user points (the user
+        picks with /tree <n>); arg -> cut at that point. Returns reply text."""
         if self.busy:
             return "branch: busy - wait for the running turn to finish"
         pts = user_points(self.messages)
@@ -665,7 +669,7 @@ class App(KeyHandler, TurnMixin, ViewMixin):
             try:
                 n = int(arg)
             except ValueError:
-                return "usage: /branch [n]  (n = number from the /branch list)"
+                return "usage: /tree [n]  (n = number from the /tree list)"
             if not 1 <= n <= len(pts):
                 return f"branch: no point {n} (have 1..{len(pts)})"
             self._branch_cut(pts[n - 1][0], pts[n - 1][1][:70])
@@ -673,7 +677,7 @@ class App(KeyHandler, TurnMixin, ViewMixin):
         if len(pts) < 2:
             return "branch: no earlier point in this session"
         lines = [f"{i}. {self._branch_label(t)}" for i, (_, t) in enumerate(pts, 1)]
-        return "branch points (use /branch <n>):\n" + "\n".join(lines)
+        return "tree points (use /tree <n>):\n" + "\n".join(lines)
     def tg_menu_update(self):
         """Push the command menu to Telegram (setMyCommands)."""
         if self.tg is None:
@@ -729,9 +733,9 @@ class App(KeyHandler, TurnMixin, ViewMixin):
         '/modelFoo' falls through to _start_turn there, so this must NOT match
         it either (a turn that is misclassified here skips the 5 s wait-ast)."""
         if t in ("/help", "/quit", "/clear", "/new", "/status", "/compact",
-                 "/tg_menu_update", "/tg_menu_remove", "/branch") \
+                 "/tg_menu_update", "/tg_menu_remove", "/tree") \
                 or t == "/model" or t.startswith("/model ") \
-                or t.startswith("/cd ") or t.startswith("/branch "):
+                or t.startswith("/cd ") or t.startswith("/tree "):
             return False
         return True
     def clear_session(self):
@@ -788,9 +792,9 @@ class App(KeyHandler, TurnMixin, ViewMixin):
         self.buf, self.cur, self.tab_hint, self.menu = "", 0, "", None
         if t in ("/clear", "/new"):  # /new = /clear (same context reset as Telegram /new)
             self.clear_session()
-        elif t == "/branch" or t.startswith("/branch "):
+        elif t == "/tree" or t.startswith("/tree "):
             arg = t.partition(" ")[2].strip()
-            if arg:  # /branch <n>: jump straight to the nth point of the /branch list
+            if arg:  # /tree <n>: jump straight to the nth point of the /tree list
                 self._branch_pick(arg)
             else:
                 self.open_branch_menu()
@@ -868,7 +872,7 @@ class App(KeyHandler, TurnMixin, ViewMixin):
                 return
             self.compact_command(chat_id)
             return
-        if cmd == "/branch":  # list branch points / cut the context at point n
+        if cmd == "/tree":  # list branch points / cut the context at point n
             self.tg.send(chat_id, self.tg_branch_text(arg) or "branch: done")
             return
         if cmd == "/tg_sendfile":  # send a local file as a Telegram document (no LLM roundtrip)
