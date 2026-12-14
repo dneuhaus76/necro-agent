@@ -22,13 +22,16 @@ jobs:
         with:
           fetch-depth: 0
 
+      # Gate only on VERSION pushes; manual dispatch is an intentional rebuild.
       - name: Check version bump
+        if: github.event_name == 'push'
         run: |
           NEW=$(tr -d '[:space:]' < VERSION)
-          OLD=$(git show HEAD~1:VERSION 2>/dev/null || echo "")
-          if [ "$NEW" = "$OLD" ]; then
-            echo "::error::VERSION unchanged ($NEW) - bump it before pushing a release"
-            exit 1
+          OLD=$(git show HEAD~1:VERSION 2>/dev/null || echo "0.0.0")
+          # NEW must be strictly greater than OLD (sort -V max + != guard).
+          if [ "$(printf '%s\n%s' "$OLD" "$NEW" | sort -V | tail -n1)" != "$NEW" ] \
+             || [ "$OLD" = "$NEW" ]; then
+            echo "::error::VERSION not bumped: $OLD -> $NEW"; exit 1
           fi
 
       - name: Read version
@@ -71,8 +74,8 @@ jobs:
         if: success() && github.event_name == 'push'
         run: |
           TAG="v${{ steps.ver.outputs.version }}"
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git config user.name "github-actions[bot]"   # GitHub App identity, not a personal account
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"  # noreply form for Actions bots
           if git rev-parse "$TAG" >/dev/null 2>&1; then
             echo "::warning::tag $TAG already exists - skip"
           else
@@ -91,7 +94,13 @@ jobs:
           TG_TOKEN: ${{ secrets.TG_TOKEN }}
           TG_CHAT_ID: ${{ vars.TG_CHAT_ID }}
           RESULT: ${{ needs.build.result }}
+          ACTOR: ${{ github.actor }}
         run: |
+          set -euo pipefail
+
+          # Keep the message short (well under Telegram's 4096-char limit).
+          MAX_MESSAGE_LEN=512
+
           case "${RESULT}" in
             success) ICON="✅"; TEXT="SUCCESS" ;;
             failure) ICON="❌"; TEXT="FAILED" ;;
@@ -100,9 +109,17 @@ jobs:
           esac
 
           MESSAGE=$(printf '%s *Docker:* %s\n*Workflow: necro-agent*\n*User:* %s' \
-            "${ICON}" "${TEXT}" "${{ github.actor }}")
+            "${ICON}" "${TEXT}" "${ACTOR}")
 
-          curl -s -f --retry 3 --retry-delay 2 --retry-all-errors -X POST "https://api.telegram.org/bot${TG_TOKEN}/sendMessage" \
+          # Truncate to Telegram's 4096-char limit just in case.
+          if [ "${#MESSAGE}" -gt "$MAX_MESSAGE_LEN" ]; then
+            MESSAGE="${MESSAGE:0:$((MAX_MESSAGE_LEN-3))}..."
+          fi
+
+          # --retry-all-errors covers connection resets; -f makes curl exit
+          # non-zero on HTTP errors (e.g. 403 for the bot's own chat id).
+          curl -sS -f --retry 3 --retry-delay 2 --retry-all-errors \
+            -X POST "https://api.telegram.org/bot${TG_TOKEN}/sendMessage" \
             --data-urlencode "chat_id=${TG_CHAT_ID}" \
             --data-urlencode "text=${MESSAGE}" \
             -d "parse_mode=Markdown"
