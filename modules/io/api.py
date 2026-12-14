@@ -740,8 +740,8 @@ def _make_handler(api):
                 hops = d.get("hops", 1)  # hop number of the receiving turn
                 if not isinstance(hops, int) or isinstance(hops, bool):
                     return self._ok(400, {"error": "hops must be an integer"})
-                budget_left = d.get("budget_left")  # remaining chain wall-clock
-                if not isinstance(budget_left, (int, float)) or isinstance(budget_left, bool):
+                budget_left = d.get("budget_left")  # remaining chain wall-clock; absent/None is valid (direct call from a local turn)
+                if budget_left is not None and (not isinstance(budget_left, (int, float)) or isinstance(budget_left, bool)):
                     return self._ok(400, {"error": "budget_left must be a number"})
                 cwd = d.get("cwd") or ""  # caller dir - relative paths must mean the same thing
             except ValueError:

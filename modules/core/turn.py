@@ -18,6 +18,36 @@ from modules.ui.render import (
 log = logging.getLogger(__name__)
 
 
+class StagnationGuard:
+    """Detects the agent running the same tool call (name + args + result) 3x in a
+    row - repeating an identical call with an unchanged result means it is stuck.
+    Duplicates inside one parallel batch count once: two model duplicates plus one
+    earlier attempt are not three attempts, so new_step() resets per step."""
+
+    def __init__(self):
+        self.dedup = []  # (name, args-digest, result-digest) of distinct calls in order
+        self._step_digs = set()
+
+    @staticmethod
+    def digest(name, args, result):
+        a = args or ""
+        if not isinstance(a, str):  # tests / stubs may pass a dict
+            a = json.dumps(a, sort_keys=True, default=str)
+        return (name, hashlib.sha1(a.encode()).hexdigest(),
+                hashlib.sha1(result.encode("utf-8", "replace")).hexdigest())
+
+    def new_step(self):
+        self._step_digs = set()
+
+    def record(self, dig):
+        """Register one executed call; True when the streak of 3 identical calls is complete."""
+        if dig in self._step_digs:
+            return False  # duplicate within this parallel batch - not a new attempt
+        self._step_digs.add(dig)
+        self.dedup.append(dig)
+        return len(self.dedup) >= 3 and self.dedup[-3] == self.dedup[-2] == self.dedup[-1]
+
+
 class TurnMixin:
     def _tg_mirror_chats(self, chat_id):
         """Chat ids that receive the final reply: the turn's own chat (if any)
@@ -42,7 +72,7 @@ class TurnMixin:
         self.agent.reset_counters()  # per-turn delegation counters
         p_steps = p_wall = p_sum = 0  # parallel tool steps (wall vs sum of per-call ms)
         from modules.core.context import delegate_stats, tool_detail, tool_stats
-        dedup = []  # last executed calls (name, args-digest, result-digest) - stagnation check
+        guard = StagnationGuard()  # consecutive identical tool calls -> abort the turn
         stop_ticker = threading.Event()
         mirror = self._tg_mirror_chats(chat_id)  # telegram active: busy/typing also go to all chats
         def ticker():
@@ -131,19 +161,15 @@ class TurnMixin:
                     return
                 tt = time.monotonic()
                 results = []
+                guard.new_step()  # duplicates within this batch must not count as a streak
                 for c, res, ms in self.agent.run_calls(calls):  # parallel tool execution
                     tools.append(c["name"])
                     results.append(res)
                     tool_items.append((c["name"], res, ms))
                     self.messages.append({"role": "tool", "tool_call_id": c["id"], "content": res})
-                    # the same call with the same result 3x in a row = stagnation
-                    a = c["args"] or ""
-                    if not isinstance(a, str):  # tests / stubs may pass a dict
-                        a = json.dumps(a, sort_keys=True, default=str)
-                    dig = (c["name"], hashlib.sha1(a.encode()).hexdigest(),
-                           hashlib.sha1(res.encode()).hexdigest())
-                    dedup.append(dig)
-                    if len(dedup) >= 3 and dedup[-3] == dedup[-2] == dedup[-1]:
+                    # the same call with the same result 3 distinct times = stagnation
+                    dig = StagnationGuard.digest(c["name"], c.get("args"), res)
+                    if guard.record(dig):
                         raise RuntimeError(f"Stagnation: '{c['name']}' 3x in a row with the same result - turn aborted")
                 tf, tc = tool_stats(results)  # once per step, not twice
                 tool_fails += tf
@@ -158,7 +184,8 @@ class TurnMixin:
                     if i % self.cfg.TG_MILESTONE_EVERY == self.cfg.TG_MILESTONE_EVERY - 1:  # progress milestone
                         tg_milestone += 1
                         self.tg.send(cid, f"⏳ milestone {tg_milestone}: step {i + 1}/{self.cfg.TURN_MAX_STEPS}")
-            self.add("info", f"max steps ({self.cfg.TURN_MAX_STEPS}) reached", color=WARN)  # orange: limit hit, turn still ends cleanly
+            else:  # for-else runs only when the range is exhausted - a break (queued-turn early start) must NOT warn here
+                self.add("info", f"max steps ({self.cfg.TURN_MAX_STEPS}) reached", color=WARN)  # orange: limit hit, turn still ends cleanly
         except Exception as e:
             if self.stop.is_set():
                 # a watchdog timeout sets stop too - tell them apart so the

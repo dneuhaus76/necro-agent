@@ -13,6 +13,7 @@ parses the untrusted call, routes it, and runs it as one UI tool block.
 Layer rule: core never imports modules.io.api top-level. The peer tool imports
 it lazily (inside _tool_peer on the Agent). Like core.agent, this module may
 import io.tools and io.swarm; nothing else from io."""
+import hashlib
 import json
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -143,7 +144,11 @@ class ToolDispatcher:
             self._agent.app.append(blk, "\n" + res)
         if len(res) > tools.CONTENT_CAP + 100:  # +100 tolerance for tool-specific markers (read_file continuation)
             half = tools.CONTENT_CAP // 2
-            res = res[:half] + "\n...[truncated]...\n" + res[-half:]
+            # hash the dropped middle into the marker: two long results that differ only in their
+            # middle would otherwise truncate to identical strings, and turn.py's stagnation guard
+            # counts them as "same result" - aborting a turn that is actually making progress.
+            mid = hashlib.sha1(res[half:-half].encode("utf-8", "replace")).hexdigest()[:8]
+            res = res[:half] + f"\n...[truncated {mid}]...\n" + res[-half:]
         return c, res, ms
 
     def run_calls(self, calls):

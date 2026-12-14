@@ -267,3 +267,11 @@ def test_tool_peer_no_forward_peer(api, monkeypatch):
     app._peer_from, app._peer_hops = "A", 1
     r = ag.run_tool({"name": "peer", "args": {"task": "t"}})
     assert r.startswith("error: no sibling NECRO instance found")
+
+
+def test_prompt_accepts_missing_budget(api):
+    """a direct call sends no budget_left key at all (budget=None) - the endpoint
+    must accept it, not reject with 400 (regression: f772a69 guard)."""
+    api_mod, p, app = api
+    status, body = _post(p, "task1", frm="A", hops=1)
+    assert status == 200 and "result" in body
