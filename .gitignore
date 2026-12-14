@@ -7,6 +7,8 @@
 !README.md
 !LICENSE
 !emblem
+!AGENTS.md
+!.release-sync
 !plan/
 !_docs/
 _docs/*.lock

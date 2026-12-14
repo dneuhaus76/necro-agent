@@ -5,6 +5,9 @@ Usage:
     python3 scripts/release.py            # bump PATCH (last segment) by 1
     python3 scripts/release.py --dry-run  # print only, no write/commit
 
+Files listed in .release-sync (repo root, one path per line) also get the old
+version string replaced - keeps README badges and embedded versions fresh.
+
 The workflow .github/workflows/docker-publish.yml reacts to a VERSION change
 on main: build + push Docker image and tag the release. So this script is the
 whole release flow: bump -> commit -> (you) push.
@@ -40,7 +43,22 @@ def main() -> None:
         return
 
     (REPO / "VERSION").write_text(new + "\n")
-    subprocess.run(["git", "add", "VERSION"], cwd=REPO, check=True)
+    # Sync every file listed in .release-sync (literal replacement of old -> new).
+    sync_list = REPO / ".release-sync"
+    if sync_list.exists():
+        for rel in sync_list.read_text().splitlines():
+            f = REPO / rel.strip()
+            if not rel.strip() or not f.exists():
+                continue
+            text = f.read_text()
+            if old not in text:
+                print(f"release: WARN: {old} not found in {rel}")
+                continue
+            f.write_text(text.replace(old, new))
+
+    subprocess.run(["git", "add", "VERSION"] + (
+        [l.strip() for l in sync_list.read_text().splitlines() if l.strip()]
+        if sync_list.exists() else []), cwd=REPO, check=True)
     subprocess.run(
         ["git", "commit", "-m", f"release v{new}"], cwd=REPO, check=True
     )
