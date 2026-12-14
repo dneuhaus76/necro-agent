@@ -283,6 +283,10 @@ Deeper dives live in `_docs/`:
 | [`security.md`](_docs/security.md) | Guardrails for unattended operation |
 | [`architecture.md`](_docs/architecture.md) | Diagrams: local session and Telegram, each with peer / delegate / consult |
 
+### Releases
+
+`python3 scripts/release.py` bumps `VERSION`, commits it (`release vX.Y.ZZZ`) — then push. The Docker workflow fires on the VERSION change: builds multi-arch images, tags them, pushes a git tag `vX.Y.ZZZ`, and reports status to Telegram. `--dry-run` prints only.
+
 ---
 
 ## Safety warning

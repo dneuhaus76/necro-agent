@@ -15,10 +15,21 @@ jobs:
   build:
     runs-on: ubuntu-latest
     permissions:
-      contents: read
+      contents: write  # needed to push the git tag after a successful build
     steps:
-      - name: Checkout
+      - name: Checkout (full history for version bump check)
         uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Check version bump
+        run: |
+          NEW=$(tr -d '[:space:]' < VERSION)
+          OLD=$(git show HEAD~1:VERSION 2>/dev/null || echo "")
+          if [ "$NEW" = "$OLD" ]; then
+            echo "::error::VERSION unchanged ($NEW) - bump it before pushing a release"
+            exit 1
+          fi
 
       - name: Read version
         id: ver
@@ -55,6 +66,18 @@ jobs:
       # The hub API (hub.docker.com/v2) rejects PAT auth, so a PATCH step
       # would always fail with HTTP 401 and turn the job red after a
       # successful push.
+
+      - name: Tag release
+        if: success() && github.event_name == 'push'
+        run: |
+          TAG="v${{ steps.ver.outputs.version }}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if git rev-parse "$TAG" >/dev/null 2>&1; then
+            echo "::warning::tag $TAG already exists - skip"
+          else
+            git tag "$TAG" && git push origin "$TAG"
+          fi
 
   notify:
     needs: [build]
