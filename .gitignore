@@ -19,7 +19,6 @@ _assets/*.lock
 !scripts/
 scripts/*.lock
 !.gitignore
-!.nojekyll
 !.github/
 .github/**/*.lock
 !/app/
