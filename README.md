@@ -4,7 +4,7 @@
 
 [![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-blue.svg)](LICENSE)
 [![Python](https://img.shields.io/badge/Python-3.8%2B-green.svg)](https://www.python.org/)
-[![Version](https://img.shields.io/badge/version-0.1.062-blue.svg)](VERSION)
+[![Version](https://img.shields.io/badge/version-0.1.063-blue.svg)](VERSION)
 [![No dependencies](https://img.shields.io/badge/deps-none-brightgreen.svg)](#quickstart)
 
 **NECRO** is a small, self-contained agent harness for the terminal. It is inspired by
