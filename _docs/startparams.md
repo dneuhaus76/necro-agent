@@ -29,7 +29,7 @@ The names are mechanical, so you can guess one form from the other:
 | Variable | cfg key | Default | Meaning |
 |---|---|---|---|
 | `NECRO_BASE_URL` | `base_url` | `http://127.0.0.1:8080/v1` | OpenAI-compatible inference server URL |
-| `NECRO_MODEL` | `model` | `gemma-4-E2B-it` | Main model (ID as delivered by `/models`) |
+| `NECRO_MODEL` | `model` | – (no default; set it or NECRO exits) | Main model (ID as delivered by `/models`) |
 | `NECRO_TURN_MAX_STEPS` | `turn_max_steps` | `150` | Max model requests (steps) inside one turn |
 | `NECRO_TURN_TIMEOUT_S` | `turn_timeout_s` | `3600` | Wall-clock timeout per turn in s (safety break; 0 = off) |
 | `NECRO_SESSION_MAX_TURNS` | `session_max_turns` | `200` | Max turns per session (self-loop guard; 0 = off; `/new` resets) |
@@ -82,7 +82,7 @@ Config file search order (first file wins): `NECRO_CFG` (exact path) > `./necro.
 | `telegram_format` | str | `markdown` | TG format: `text` \| `html` \| `markdown` |
 | `telegram_rich` | str | `auto` | Rich table detection (Bot API 10.1): `auto` \| `off` |
 | `colors` | dict | see `./necro.py --colors` | role -> 256-color index 0-255, e.g. `{"accent": 208}`. The roles and their purpose: `./necro.py --colors` (no terminal needed: `python3 -m modules.core.palette`) |
-| `tool_emoji` | dict | – | tool -> emoji string (unknown tools fall back to `›`) |
+| `tool_emoji` | dict | – | tool -> emoji string (unknown tools fall back to `▸`) |
 | `auth` | dict | – | optional per-server access tokens `{url or host:port: token}`, sent as Bearer auth |
 | `provider` | str | – | runner of the main endpoint (`openai`, `google`, `deepseek`, `bigmoe`); only needed when the hostname gives no hint (see providers.md) |
 

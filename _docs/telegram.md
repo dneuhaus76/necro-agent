@@ -9,7 +9,7 @@ chat.
 
 - `getUpdates` with a 30 s server-side timeout, in a daemon thread.
 - **409** (another poller has the updates) → restart from offset 0.
-- Network hiccup / flood control → 3 s backoff, then retry.
+- Network hiccup / flood control → exponential backoff (`3 * 2^n`, cap 60 s), then retry.
 - Duplicate updates are dropped via a `seen` set of update_ids, bounded at
   1000 entries (oldest evicted) so a long-running bot does not grow memory.
 
@@ -19,10 +19,11 @@ chat.
   `telegram_chats` — comma-separated chat ids.
 - **Empty allow-list = nobody** (deny-all). A bot without a whitelist
   answers no one.
-- A message from an unknown chat is answered with
-  `(unknown chat <id> - not in the whitelist)` and **no turn is started** —
-  no tokens spent. The stranger is parked in a separate queue
-  (`stranger_q`), never the prompt queue.
+- A message from an unknown chat goes to a separate queue
+  (`stranger_q`, cap `STRANGER_Q_MAX` = 100) — **no turn is started**, no
+  tokens spent. The poll loop answers it with "you are not permitted in this
+  chat" and alerts every whitelisted chat ("telegram: stranger \<chat_id\>
+  (\<sender\>) touched the bot").
 - The allow-list doubles as the recipient list for the start-up greeting.
 
 ## Commands
@@ -35,7 +36,7 @@ chat.
 | `/model <name>` | Switch the live model; the probe re-runs, the peer discovery is updated |
 | `/quit` | Quit NECRO (aborts a running turn first) |
 | `/compact` | Shrink the context now (same compaction as the automatic one, no 80 % threshold); queued while a turn runs, because it rewrites the context |
-| `/status` | Token/context usage (real, or a labelled estimate) - answered immediately, also mid-turn |
+| `/status` | Token/context usage (real, or a labelled estimate) - answered immediately, also mid-turn (like `/help`) |
 | `/tg_menu_update` | (Re)push the Telegram client command menu (`setMyCommands`) |
 | `/tg_menu_remove` | Clear the client command menu |
 | `/help` | This list |
@@ -70,7 +71,8 @@ is pushed and cleared from the terminal.
 - **Typing indicator:** sent at turn start and refreshed by a ticker thread
   every ~4 s (the indicator expires after ~5 s on the client side).
 - **Milestones:** one message every `TG_MILESTONE_EVERY` = 20 steps
-  (`⏳ milestone N: step X/25`) — a long turn stays visible without spam.
+  (`⏳ milestone N: step X/<turn_max_steps>`, default `/150`) — a long turn
+  stays visible without spam.
 - The final reply is sent as `✅ done` + the agent text.
 
 ## File exchange
@@ -78,7 +80,8 @@ is pushed and cleared from the terminal.
 - **Out:** `send_file(chat_id, path, caption)` — `sendDocument`, any file type,
   50 MB Bot API limit. Long text (> 4000 chars) is sent as a `.md` document.
 - **In:** incoming `document` / `photo` (largest size) messages are downloaded
-  to `/tmp/necro-tg/<token-hash>/<epoch>_<name>` via `getFile` + fetch, then routed as a
+  to `/tmp/necro-tg/<token-hash>/<epoch>_<name>` via `getFile` + fetch, capped at
+  `TG_DOWNLOAD_MAX_BYTES` = 20 MB (streamed), then routed as a
   prompt `[telegram file] <path> - <caption>`. The agent reads the file with
   its normal file tools. Filenames are untrusted: basename only (no path
   traversal). The per-token subdirectory is `0o700`, so a local user cannot

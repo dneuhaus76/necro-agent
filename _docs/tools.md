@@ -14,6 +14,7 @@ App state); dispatch and result handling live in `modules/core/tool_dispatch.py`
 | `CONTENT_CAP` | 20000 chars | Max chars of file/context content (read_file, result truncation, MD context load) |
 | `GREP_MAX_COUNT` | 100 | Max matches per file for grep |
 | `GREP_TIMEOUT` | 30 s | Wall-time cap of the grep tool |
+| `EDIT_MAX_BYTES` | 8 MB | Size cap for edit_file (whole file read into RAM) |
 | `LOOK_MAX_BYTES` | 8 MB | Max image size of the look tool |
 
 ## bash
@@ -85,9 +86,9 @@ App state); dispatch and result handling live in `modules/core/tool_dispatch.py`
 `run_look(path)` returns `(text_line, base64, mime)`; on any problem
 `(error string, None, None)`.
 
-- **Type by magic bytes, not by suffix:** JPEG `ff d8 ff`, PNG
-  `89 50 4e 47`, WebP `RIFF` at 0 + `WEBP` at 8. GIF/BMP are rejected with a
-  clear error (no mmproj support).
+- **Type by magic bytes, not by suffix:** JPEG `ff d8 ff`, PNG `\x89PNG\r\n\x1a\n`,
+  WebP `RIFF` at 0 + `WEBP` at 8, GIF `GIF8`. BMP is rejected with a clear
+  error.
 - **Guards before the read:** directory, missing file, empty file,
   `LOOK_MAX_BYTES`. The size check comes first, so a 200 MB file is never read
   just to be rejected.

@@ -50,7 +50,7 @@ both are shown – `think:on/off` means requested `on`, server `off`.
 | `user` | `›` prefix, USER; `[telegram:…]` blocks in TELEGRAM color; peer lines (`💀 peer`) in ACCENT without the `›` |
 | `agent` | Markdown (`md_lines`), TEXT |
 | `think` | dim, `┊ ` gutter, italic; hidden behind the ^T toggle (collapsed to one `🧠 thinking…` line) |
-| `tool` | emoji head (cfg `tool_emoji`, default `›`); body behind the ^O toggle; edit diffs flush left with `-`/`+` styling; `recall` gets a compact italic `recall…` head |
+| `tool` | emoji head (cfg `tool_emoji`, default `▸`); body behind the ^O toggle; edit diffs flush left with `-`/`+` styling; `recall` gets a compact italic `recall…` head |
 | `pre` | preformatted (emblem), no wrap, ACCENT |
 | `info` / `error` | MUTED / ERROR (or a per-block color override) |
 

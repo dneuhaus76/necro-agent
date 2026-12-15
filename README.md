@@ -157,7 +157,8 @@ That is it. You are in a working agent session. Type a prompt, press Enter.
 ### Configuration
 
 `necro.cfg` is **optional**. Environment variables always take precedence. If you do
-not provide either, NECRO will prompt you at startup.
+not provide either, NECRO stops at startup with a clear error: set `model` in
+`necro.cfg` or via `NECRO_MODEL`.
 
 Search order (first file wins): `NECRO_CFG` env (exact path) > `./necro.cfg` (cwd) >
 script dir > `~/.config/necro/necro.cfg` (XDG config dir) > `~/necro.cfg` (legacy).

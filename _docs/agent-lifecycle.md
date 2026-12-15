@@ -27,7 +27,7 @@ App.turn()  (modules/core/turn.py)      Agent (modules/core/agent.py)
 ## The Turn (`TurnMixin.turn`, modules/core/turn.py)
 
 A turn is a single user request. It runs in its own thread (`_start_turn`)
-and repeats up to `TURN_MAX_STEPS` steps (default 25):
+and repeats up to `TURN_MAX_STEPS` steps (default 150):
 
 1. **Safety breaks** (checked per step):
    - `self.stop` (user abort, e.g. `^c` / `/stop`) → immediate abort.

@@ -40,8 +40,9 @@ against a comma-separated allow-list before starting a turn:
   2. config key `telegram_chats` (`necro.cfg`)
 - **Empty allow-list = nobody** (deny-all). A bot without a whitelist
   answers no one.
-- Unknown chat → the bot replies "(unknown chat \<id\> - not in the whitelist)"
-  and does **not** start a turn (no tokens spent).
+- Unknown chat → no turn starts (no tokens spent); the stranger queue is
+  answered with "you are not permitted in this chat" and every whitelisted
+  chat gets an alert.
 
 The allow-list is also the recipient list for the start-up greeting.
 
@@ -59,7 +60,7 @@ in-place write (`open(p, 'w')`) truncates the target immediately — a crash,
 edits of the same file would also race: both read the old content, both
 write, one edit is silently lost.
 
-**Mechanism.** `_atomic_write()` in `modules/io/tools.py`:
+**Mechanism.** `atomic_write()` in `modules/io/tools.py`:
 
 1. Write the full new content to a unique temp file in the same directory
    (`<name>.<pid>-<tid>.tmp` — unique per thread, so a leftover tmp of a dead
