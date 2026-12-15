@@ -36,6 +36,29 @@ def git_branch():
         _GIT_BRANCH_AT = now
     return _GIT_BRANCH
 
+_PEERS_CACHE = None  # (monotonic_ts, [(id, alive)]) - cached ~5 s like git_branch()
+def peer_ids():
+    """Sibling instances from the discovery dir as [(short_id, alive)]; own id excluded.
+    Cached ~5 s so draw() stays fast; [] when the Peer-API is off or on error."""
+    global _PEERS_CACHE
+    now = time.monotonic()
+    if _PEERS_CACHE is not None and now - _PEERS_CACHE[0] < 5:
+        return _PEERS_CACHE[1]
+    out = []
+    try:
+        from modules.io import api as peer_api
+        oid = peer_api._own_id() or ""
+        for d in peer_api.peer_instances():
+            if d.get("id") != oid:
+                local = str(d.get("ip", "127.0.0.1")) in ("127.0.0.1", peer_api.local_ip())
+                alive = os.kill(d["pid"], 0) is None if local and isinstance(d.get("pid"), int) \
+                    else peer_api._http_alive(str(d.get("ip", "127.0.0.1")), d["port"], d.get("token", ""))
+                out.append((str(d["id"])[:8], bool(alive)))
+    except Exception:  # no Peer-API / malformed discovery file: stay silent
+        pass
+    _PEERS_CACHE = (now, out)
+    return out
+
 class ViewMixin:
     # ---- rendering
     def render(self, b, w):
@@ -226,12 +249,16 @@ class ViewMixin:
         pct = min(100.0, est * 100.0 / self.ctx) if self.ctx else 0.0
         cap = getattr(self, "ctx_capped_key", None)
         left = f"{pct:.1f}%/{self.ctx // 1000}k " + (f"(cap {cap})" if cap else "(auto)")
-        # status keyed by (url, model) - duplicate names on different hosts stay separate;
-        # online models in necro green (_render.ACCENT), offline in the standard dark color
+        # sibling instances ([id], alive peers in necro green like peer lines); own id excluded.
+        # The join space belongs to the FOLLOWING segment (" ↑%d" style), so plain and
+        # colored widths match exactly - no off-by-one between right_w and sw(right).
         right_segs = []
+        for pid, alive in peer_ids():
+            c = _render.ACCENT if alive else _render.MUTED
+            right_segs.append((f"[{pid}]", c))  # colored width == plain text (right_w counts no join spaces)
         if self.scroll:  # scroll last: least important, trimmed first when space runs out
-            right_segs.append((" ↑%d" % self.scroll, _render.MUTED))
-        right = fit(" ".join(t for t, _ in right_segs), max(W - sw(left), 1))
+            right_segs.append((" ↑%d" % self.scroll, _render.MUTED))  # leading space = join separator
+        right = fit(" ".join(t for t, _ in right_segs), max(W - sw(left) + 1, 1))  # plain width counts joins; colored right_w does not -> allow the extra spaces when trimming
         # rebuild the colored segments to match the trimmed plain text (fit may cut mid-segment)
         segs, n, rw = [], 0, sw(right)
         for t, c in right_segs:
