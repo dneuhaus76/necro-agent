@@ -21,7 +21,7 @@ The server binds to `127.0.0.1` by default (ephemeral port, `port=0`). For
 Docker/container setups: `peer_host=0.0.0.0` + a fixed, exposed port. The
 **master switch is `remote=true`** (cfg) / `NECRO_REMOTE` (env) — when off,
 the server is not started and the `peer` tool is not registered. `peer_api` /
-`NECRO_PEER_API` (`peer_api`) is the narrow switch (Peer-API only, no cfg swarm).
+`NECRO_PEER_API` (`peer_api`) is the narrow switch (Peer-API only).
 
 ## Discovery
 
@@ -157,13 +157,9 @@ behind its running turn — still parent-child).
 ## Recursion Guard
 
 Peer turns use `peer_turn_tools(hops)` — the full tool list **minus**
-`delegate` and `peer`, **plus** `peer` again while `hops < PEER_MAX_HOPS`
-(multi-hop chains, capped) and `delegate` when `PEER_TURN_SUBAGENTS` is on
-(default **off**: a peer that starts a third server blocks the caller for the
-whole sub-run). `consult` stays available in every peer turn — it runs no
-tools and is bounded to 4 rounds, so it is the cheap second opinion a peer
-turn usually needs. Unbounded recursion is prevented by the hop cap + chain
-budget, not by removing the tools.
+`peer`, **plus** `peer` again while `hops < PEER_MAX_HOPS`
+(multi-hop chains, capped). Unbounded recursion is prevented by the hop cap + chain
+budget.
 
 The cap is enforced twice. `peer_turn_tools()` only filters the **request**;
 `run_tool()` does not check the offered list, so a peer turn that emits the
@@ -186,11 +182,10 @@ per-peer HTTP health + string rebuild — all wasted work when nothing moved).
 | `NECRO_PEER_DIR` | `/tmp/necro` | Directory for discovery files |
 | `peer_host` (cfg) | `127.0.0.1` | Bind address |
 | `peer_port` (cfg) | `0` | Port (`0` = ephemeral) |
-| `remote` / `NECRO_REMOTE` | `false` | **Master switch** — Peer-API + cfg swarm |
-| `peer_api` / `NECRO_PEER_API` | `false` | Peer-API/peer tool only (no cfg swarm) |
+| `remote` / `NECRO_REMOTE` | `false` | **Master switch** — Peer-API |
+| `peer_api` / `NECRO_PEER_API` | `false` | Peer-API/peer tool only |
 | `peer_turn_timeout_s` | `600` | Max wall time of a peer turn in s (watchdog + HTTP waits; published in the discovery file, the PEER's value is used by callers) |
 | `peer_max_hops` | `1` | Max peer hops in one chain (1 = no multi-hop) |
-| `peer_turn_subagents` | `false` | `delegate` inside peer turns (`consult` is always available) |
 
 ## Error Handling
 

@@ -1,6 +1,6 @@
 """NECRO inference HTTP layer: connection handling + SSE stream parsing.
 Pure functions of (base, body) - no App state; the caller passes the connection
-list so abort() can close in-flight requests (main stream + swarm sub-requests)."""
+list so abort() can close all in-flight requests."""
 import http.client
 import json
 import os

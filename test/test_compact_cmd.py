@@ -37,8 +37,7 @@ class _App:
 
 
 def _agent(app, summary="SUMMARY"):
-    ag = Agent(app, base="http://local", step_timeout=10, tools_list=[], sub_tools=[],
-               swarm=[], swarm_up={}, agents_md="", agents_md_path="")
+    ag = Agent(app, base="http://local", step_timeout=10, tools_list=[])
     ag.complete = lambda msgs, base=None, model=None: summary  # no server
     return ag
 

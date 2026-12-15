@@ -35,9 +35,6 @@ One way to name a runner - no separate override table.
 
 - **cfg `provider`** – runner of the main endpoint (`base_url`). Needed only
   when the hostname gives no hint: a local IP or a proxy.
-- **cfg `swarm[].provider`** – the same for a swarm server. Each entry names
-  its own runner, so a BigMoeOnEdge agent and a llama.cpp agent can sit in
-  one list.
 - **env `NECRO_PROVIDER`** – wins over cfg `provider` for the main endpoint.
 - **Hostname suffix** – `googleapis.com`, `deepseek.com`.
 

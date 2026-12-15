@@ -1,25 +1,26 @@
 """Tool-call dispatch for the agent loop (core.tool_dispatch).
 
-Extracted from core.agent so the inference loop, delegation/peer routing and
-tool dispatch each live in one place. The Agent keeps a thin delegation to a
+Extracted from core.agent so the inference loop, peer routing and tool dispatch
+each live in one place. The Agent keeps a thin delegation to a
 ToolDispatcher instance so its public surface (run_tool, run_calls, _run_one,
 _args_of, _kind, _brief) is unchanged for necro.py and the tests.
 
-Pure orchestration around the Agent's instance state (app, swarm, tool lists):
-the tool *functions* (_tool_bash, _tool_delegate, ...) stay on the Agent because
-they touch app state, swarm routing and the sub-agent loop. This module only
-parses the untrusted call, routes it, and runs it as one UI tool block.
+Pure orchestration around the Agent's instance state (app, tool lists):
+the tool *functions* (_tool_bash, _tool_peer, ...) stay on the Agent because
+they touch app state. This module only parses the untrusted call, routes it,
+and runs it as one UI tool block.
 
 Layer rule: core never imports modules.io.api top-level. The peer tool imports
 it lazily (inside _tool_peer on the Agent). Like core.agent, this module may
-import io.tools and io.swarm; nothing else from io."""
+import io.tools; nothing else from io."""
 import hashlib
 import json
 import time
 from concurrent.futures import ThreadPoolExecutor
 
 from modules.io import tools
-from modules.io.swarm import workers as swarm_workers
+
+TOOL_WORKERS = 4  # parallel tool-call workers per step
 
 # arguments a tool cannot work without (tool -> names). The model fills these,
 # so a missing one is expected input, not a bug: a precise error string beats
@@ -28,9 +29,8 @@ _TOOL_REQUIRED = {
     "bash": ("command",), "grep": ("pattern",), "recall": ("query",),
     "read_file": ("path",), "write_file": ("path", "content"),
     "edit_file": ("path", "old", "new"), "look": ("path",),
-    "delegate": ("model", "task"), "consult": ("model", "question"),
     # peer: a task-less call would fire an HTTP request with empty text -
-    # the guard returns a precise error string instead (same contract as delegate)
+    # the guard returns a precise error string, never raises
     "peer": ("task",),
 }
 
@@ -39,17 +39,15 @@ class ToolDispatcher:
     """Route one tool call to its function, run it as a UI block, run a step.
 
     Holds the tool-name -> function map and the required-args table; the
-    functions are bound Agent methods (they use app/swarm/sub-agent state).
+    functions are bound Agent methods (they use app/agent state).
     """
 
     def __init__(self, agent):
-        self._agent = agent  # owning Agent: app, swarm, tool lists, hooks
+        self._agent = agent  # owning Agent: app, tool lists, hooks
         self._TOOL_FNS = {
             "bash": agent._tool_bash,
             "recall": agent._tool_recall,
             "grep": agent._tool_grep,
-            "delegate": agent._tool_delegate,
-            "consult": agent._tool_consult,
             "peer": agent._tool_peer,
             "read_file": agent._tool_read,
             "write_file": agent._tool_write,
@@ -153,7 +151,7 @@ class ToolDispatcher:
 
     def run_calls(self, calls):
         """execute the tool calls of one step. Multiple calls run in parallel
-        (ThreadPoolExecutor, max 4 workers) instead of sequentially; the results
+        (ThreadPoolExecutor, up to TOOL_WORKERS) instead of sequentially; the results
         come back in call order so the tool messages stay aligned with the
         assistant message. Single calls stay on the calling thread (no pool overhead)."""
         if len(calls) <= 1:
@@ -161,6 +159,5 @@ class ToolDispatcher:
         # blocks are created first (in call order) so the UI shows them in order;
         # only the tool execution itself runs in parallel
         blks = [self._agent.app.add(self._kind(c), f"{c['name']}  {self._brief(c)}") for c in calls]
-        # more parallelism when (good) swarm models are online
-        with ThreadPoolExecutor(max_workers=swarm_workers(self._agent.swarm_up, self._agent.swarm)) as ex:
+        with ThreadPoolExecutor(max_workers=TOOL_WORKERS) as ex:
             return list(ex.map(lambda p: self._run_one(p[0], p[1]), zip(calls, blks)))

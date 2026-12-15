@@ -56,8 +56,8 @@ def test_digest_dict_args_stable():
 def _dispatcher_with_result(result):
     """ToolDispatcher whose run_tool returns a fixed string (no real tool runs)."""
     agent = types.SimpleNamespace(**{k: None for k in
-                                     ("_tool_bash", "_tool_recall", "_tool_grep", "_tool_delegate",
-                                      "_tool_consult", "_tool_peer", "_tool_read", "_tool_write",
+                                     ("_tool_bash", "_tool_recall", "_tool_grep",
+                                      "_tool_peer", "_tool_read", "_tool_write",
                                       "_tool_edit", "_tool_look")})
     d = ToolDispatcher(agent)
     d.run_tool = lambda c, blk: result

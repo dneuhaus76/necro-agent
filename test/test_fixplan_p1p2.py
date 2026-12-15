@@ -1,7 +1,7 @@
 """Regression tests for the fix-plan items FIX-1..FIX-8 (each one edge case).
 
 Covers: peer task guard, settings SSOT timeout default, pure module import,
-bounded failure-since map, consult narrow catch, stale busy hint."""
+bounded failure-since map, stale busy hint."""
 import threading
 
 
@@ -15,7 +15,7 @@ class FakeApp:
 
 def _mk_agent():
     from modules.core import agent as agent_mod
-    return agent_mod.Agent(FakeApp(), "http://x/v1", 5, [], [], [], {}, "", "")
+    return agent_mod.Agent(FakeApp(), "http://x/v1", 5, [])
 
 
 # FIX-1: peer without task fails fast with a precise error, no HTTP call fired
@@ -74,33 +74,6 @@ def test_failure_since_is_bounded(monkeypatch):
                                __import__("time").time())
         api_mod._PEER_FAILURE_SINCE[key] = __import__("time").time()
     assert len(api_mod._PEER_FAILURE_SINCE) <= api_mod.CACHE_MAX + 1
-
-
-# FIX-6: consult fallback catches only intended error types
-
-def test_consult_fallback_propagates_programming_errors():
-    ag = _mk_agent()
-    calls = {"n": 0}
-
-    def boom(msgs, base=None, model=None):
-        calls["n"] += 1
-        raise KeyError("bug in parsing")  # programming error: must NOT become a local answer
-
-    ag.complete = boom
-    import pytest
-    with pytest.raises(KeyError):
-        ag.consult({"model": "m", "url": "http://x/v1"}, "question?")
-
-
-def test_consult_fallback_covers_unreachable_server():
-    ag = _mk_agent()
-
-    def dead(msgs, base=None, model=None):
-        raise OSError("connection refused")  # unreachable: local fallback must kick in
-
-    ag.complete = dead
-    res = ag.consult({"model": "m", "url": "http://x/v1"}, "question?")
-    assert isinstance(res, str) and ("local fallback" in res or res.startswith("[peer"))
 
 
 # FIX-7: a failing peer keeps its last known busy status as a hint

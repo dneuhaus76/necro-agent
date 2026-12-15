@@ -18,13 +18,11 @@ import pytest
     "modules.core.palette",
     "modules.core.probe",
     "modules.core.sessiondb",
-    "modules.core.templates",
     "modules.core.agent",
     "modules.ui.render",
     "modules.ui.subagent",
     "modules.ui.keys",
     "modules.io.api",
-    "modules.io.swarm",
     "modules.io.tg",
     "modules.io.tools",
 ])
@@ -133,12 +131,12 @@ def test_emoji_head_width():
     """SMP emoji tool symbols count 2 columns – heads wrap correctly and
     continuation lines indent uniformly (like '› bash')."""
     from modules.ui.render import sw
-    assert all(sw(e) == 2 for e in ("🕷️", "✒️", "🦴", "💀", "📓"))
+    assert all(sw(e) == 2 for e in ("✒️", "🦴", "💀", "📓"))
     import necro
     app = necro.App.__new__(necro.App)
     app.think, app.show_tools, app.show_edits = False, True, True
-    out = app.render(necro.Block("tool", "consult " + "x" * 80), 40)
-    assert out[0].startswith("🕷")
+    out = app.render(necro.Block("tool", "peer " + "x" * 80), 40)
+    assert out[0].startswith("💀")
     assert out[1].startswith("  ")  # continuation indented by the full emoji width
 
 

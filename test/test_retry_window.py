@@ -58,7 +58,7 @@ def test_backoff_is_capped(env, monkeypatch):
     with pytest.raises(ConnectionRefusedError):
         app.agent._retry(dead, "stream")
     waits = [b.text for b in app.blocks if "Retry in" in b.text]
-    assert waits == [f"stream: ConnectionRefusedError - Retry in {w} s (Versuch {i + 1}/{agent_mod.RETRY_ATTEMPTS}) …"
+    assert waits == [f"stream: ConnectionRefusedError - Retry in {w} s (attempt {i + 1}/{agent_mod.RETRY_ATTEMPTS}) …"
                      for i, w in enumerate([1, 2, 4, 8, 10, 10, 10])]
 
 

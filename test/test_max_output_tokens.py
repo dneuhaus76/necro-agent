@@ -10,8 +10,7 @@ from modules.core.agent import Agent
 def make_agent(reasoning, cap):
     app = type("A", (), {"stop": threading.Event(), "model": "m",
                          "reasoning": reasoning, "conns": []})()
-    ag = Agent(app, base="http://local", step_timeout=10, tools_list=[], sub_tools=[],
-               swarm=[], swarm_up={}, agents_md="", agents_md_path="",
+    ag = Agent(app, base="http://local", step_timeout=10, tools_list=[],
                max_output_tokens=cap)
     ag.captured = {}
 

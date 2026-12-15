@@ -51,9 +51,8 @@ def provider_name(cfg=None, env=None):
     env = os.environ if env is None else env
     return name_of(env.get("NECRO_PROVIDER")) or name_of((cfg or {}).get("provider"))
 def resolve(base, name=None):
-    """Profile for a base URL. Priority: an explicit name (cfg 'provider',
-    per-agent 'provider' in cfg 'swarm', env NECRO_PROVIDER), then a hostname
-    suffix match, then the OpenAI default."""
+    """Profile for a base URL. Priority: an explicit name (env NECRO_PROVIDER,
+    cfg 'provider'), then a hostname suffix match, then the OpenAI default."""
     explicit = name_of(name)
     if explicit:
         return BY_NAME[explicit]

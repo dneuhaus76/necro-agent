@@ -35,7 +35,7 @@ class _App:
 
 @pytest.fixture
 def ag():
-    return agent_mod.Agent(_App(), "http://127.0.0.1:9/v1", 5, [], [], [], {}, "", "")
+    return agent_mod.Agent(_App(), "http://127.0.0.1:9/v1", 5, [])
 
 def test_brief_shows_read_range():
     """Several targeted reads of one file must stay distinguishable in the UI:
@@ -77,8 +77,6 @@ def test_arguments_may_arrive_as_a_dict(ag, tmp_path):
     ("read_file", {}, "path"),
     ("write_file", {"path": "/tmp/x"}, "content"),
     ("edit_file", {"path": "/tmp/x", "old": "a"}, "new"),
-    ("delegate", {}, "model"),
-    ("consult", {"model": "m"}, "question"),
 ])
 def test_required_arguments_are_named(ag, name, args, missing):
     out = ag.run_tool({"name": name, "args": args})

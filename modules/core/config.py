@@ -10,22 +10,18 @@ KNOWN = {
     "model": str,
     "provider": str,   # runner of the main endpoint (openai|google|deepseek|bigmoe), optional
     "auth": dict,      # optional per-server access tokens {url or host:port: token}
-    # swarm + peering
-    "swarm": list,     # [{url, model, provider?}]
-    "remote": bool,    # master switch: swarm list + peer API
+    # peering
+    "remote": bool,    # master switch: peer API
     "peer_api": bool,  # peer API / peer tool only (narrower than remote)
     "peer_host": str,
     "peer_port": int,
     "peer_turn_timeout_s": int,  # max wall time of one peer turn (seconds)
     "peer_max_hops": int,        # max peer hops in one chain (1 = no multi-hop)
-    "peer_turn_subagents": bool, # delegate inside peer turns (consult always on)
     # agent loop guard rails
     "turn_max_steps": int,      # model requests inside one turn
     "session_max_turns": int,   # turns per session (self-loop guard)
     "turn_timeout_s": int,      # wall-clock timeout per turn (seconds)
     "step_timeout_s": int,      # socket timeout per model request (seconds)
-    "subagent_delegate": bool,  # delegate inside sub-agents (recursion toggle)
-    "subagent_max_depth": int,  # max nesting depth of a delegate chain
     "max_output_tokens": int,   # output-token cap when reasoning is off (0 = off)
     # context window
     "ctx_fallback": int,    # window in tokens when the server reports none
@@ -53,8 +49,8 @@ def _is_valid_type(v, t):
 def validate(cfg):
     """
     @stable | verified: 2026-11 - frozen: change only on failing test or hard requirement
-    Issue strings for an necro.cfg dict: unknown keys (except _doc*), wrong
-    types, malformed swarm entries. [] when the config is clean."""
+    Issue strings for an necro.cfg dict: unknown keys (except _doc*) and wrong
+    types. [] when the config is clean."""
     if not isinstance(cfg, dict):
         return ["config is not a JSON object"]
     issues = []
@@ -66,16 +62,6 @@ def validate(cfg):
             continue
         if not _is_valid_type(v, KNOWN[k]):
             issues.append(f"key '{k}' expects {KNOWN[k].__name__}, got {type(v).__name__}")
-    swarm = cfg.get("swarm")
-    if isinstance(swarm, list):
-        for i, a in enumerate(swarm):
-            if not isinstance(a, dict) or not isinstance(a.get("model"), str):
-                issues.append(f"swarm[{i}] expects {{url?, model}} with model as string")
-                continue
-            if "url" in a and not isinstance(a["url"], str):
-                issues.append(f"swarm[{i}].url expects string, got {type(a['url']).__name__}")
-            if "provider" in a and not isinstance(a["provider"], str):
-                issues.append(f"swarm[{i}].provider expects string, got {type(a['provider']).__name__}")
     if "telegram_format" in cfg and cfg["telegram_format"] not in ("text", "html", "markdown"):
         issues.append("telegram_format expects 'text', 'html' or 'markdown'")
     if "telegram_rich" in cfg and cfg["telegram_rich"] not in ("auto", "off"):

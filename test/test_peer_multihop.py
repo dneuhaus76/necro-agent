@@ -1,6 +1,6 @@
 """multi-hop peering - a peer turn may call another peer (hop limit 2),
-no bounce back to the caller (frm filter), chain wall-clock budget, subagent
-toggle, busy status in the peer list + idle-first routing."""
+no bounce back to the caller (frm filter), chain wall-clock budget,
+busy status in the peer list + idle-first routing."""
 import json
 import threading
 import time
@@ -15,36 +15,20 @@ def _fake_tool(name):
 
 
 def test_peer_turn_tools_matrix(monkeypatch):
-    """peer tool only while hops < PEER_MAX_HOPS; consult always; delegate only
-    when PEER_TURN_SUBAGENTS is on. (TOOLS extended with the peer/swarm tools
-    that REMOTE/SWARM would register at startup.)"""
+    """peer tool only while hops < PEER_MAX_HOPS. (TOOLS extended with the peer
+    tool that REMOTE would register at startup.)"""
     import necro
     from modules.io import api
-    monkeypatch.setattr(api, "TOOLS", necro.TOOLS + [necro.PEER_TOOL, _fake_tool("delegate"), _fake_tool("consult")])
+    monkeypatch.setattr(api, "TOOLS", necro.TOOLS + [necro.PEER_TOOL])
 
     def names(hops):
         return {t["function"]["name"] for t in necro.peer_turn_tools(hops)}
 
     monkeypatch.setattr(api, "PEER_MAX_HOPS", 2)
-    monkeypatch.setattr(api, "PEER_TURN_SUBAGENTS", True)
-    assert "peer" in names(1) and "delegate" in names(1) and "consult" in names(1)  # hop 1: full set
-    assert "peer" not in names(2) and "delegate" in names(2)  # hop 2: limit reached, delegate stays
-    monkeypatch.setattr(api, "PEER_TURN_SUBAGENTS", False)
-    assert "peer" in names(1) and "delegate" not in names(1)  # delegate off
-    assert "consult" in names(1)  # consult always: bounded, no tools, cheap
+    assert "peer" in names(1)  # hop 1: peer available
+    assert "peer" not in names(2)  # hop 2: limit reached
     monkeypatch.setattr(api, "PEER_MAX_HOPS", 1)
     assert "peer" not in names(1)  # limit 1 = old behaviour (no multi-hop)
-
-
-def test_peer_turn_delegate_default_off(monkeypatch):
-    """default: a peer turn gets no delegate (no third server while the caller
-    blocks), but consult stays available."""
-    import necro
-    from modules.io import api
-    monkeypatch.undo()  # the module value as shipped, not a test override
-    monkeypatch.setattr(api, "TOOLS", necro.TOOLS + [necro.PEER_TOOL, _fake_tool("delegate"), _fake_tool("consult")])
-    names = {t["function"]["name"] for t in necro.peer_turn_tools(1)}
-    assert "delegate" not in names and "consult" in names
 
 
 def test_peer_refresh_shows_busy_status(monkeypatch):
@@ -241,7 +225,7 @@ def test_tool_peer_filters_frm_and_routes_idle(api, monkeypatch):
     # routing test: lift the recent-dispatch guard (task "t" repeats on purpose);
     # peer_max_hops=2 - this test IS the multi-hop case (a peer turn calls a peer)
     monkeypatch.setattr("modules.core.helpers._peer_recent_guard", lambda *a, **k: None)
-    ag = agent_mod.Agent(app, "http://x/v1", 5, [], [], [], {}, "", "", peer_max_hops=2)
+    ag = agent_mod.Agent(app, "http://x/v1", 5, [], peer_max_hops=2)
     # local turn: no frm filter, B busy -> idle C is picked
     assert ag.run_tool({"name": "peer", "args": {"task": "t"}}) == "done"
     assert calls[-1][0] == "C" and calls[-1][1] == 1 and calls[-1][2] is None
@@ -263,7 +247,7 @@ def test_tool_peer_no_forward_peer(api, monkeypatch):
     monkeypatch.setattr(api_mod, "peer_instances",
                         lambda: [{"id": "A", "pid": 1, "cwd": "/a", "port": 1, "token": "t"}])
     monkeypatch.setattr(api_mod, "OWN_ID", "me")
-    ag = agent_mod.Agent(app, "http://x/v1", 5, [], [], [], {}, "", "")
+    ag = agent_mod.Agent(app, "http://x/v1", 5, [])
     app._peer_from, app._peer_hops = "A", 1
     r = ag.run_tool({"name": "peer", "args": {"task": "t"}})
     assert r.startswith("error: no sibling NECRO instance found")

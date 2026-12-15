@@ -1,7 +1,7 @@
 """Provider profiles: one table decides what a provider needs differently
 (thinking field, model-info API, key header). A runner whose hostname gives no
 hint (local IP, proxy) is named explicitly: cfg 'provider' for the main
-endpoint, 'provider' in a cfg 'swarm' entry for a swarm server."""
+endpoint via the cfg/env 'provider'."""
 import sys
 from pathlib import Path
 
@@ -191,20 +191,9 @@ def test_bigmoe_profile_dispatch_in_fetch(monkeypatch):
     assert info == {"via": "bigmoe"}
 
 
-def test_swarm_entry_keeps_its_provider():
-    """cfg 'swarm' entries name their own runner; a typo becomes None (hostname
-    decides), never a crash."""
-    from modules.io import swarm as swarm_mod
-    cfg = {"swarm": [{"url": "http://10.0.0.9:8080/v1", "model": "m1", "provider": "BigMoe"},
-                     {"url": "http://10.0.0.9:8080/v1", "model": "m2", "provider": "typo"},
-                     {"url": "http://10.0.0.9:8080/v1", "model": "m3"}]}
-    out = swarm_mod.parse(cfg, None, "http://main:8080/v1", "main")
-    assert [a["provider"] for a in out] == ["bigmoe", None, None]
-
-
 def test_agent_provider_follows_the_endpoint(monkeypatch):
     """The thinking field is resolved per endpoint: the main base uses cfg
-    'provider', a swarm base the entry's 'provider', everything else the hostname."""
+    'provider', every other host resolves by hostname."""
     import threading
 
     from modules.core.agent import Agent
@@ -230,13 +219,11 @@ def test_agent_provider_follows_the_endpoint(monkeypatch):
         return Conn(), None
 
     monkeypatch.setattr(inference, "open_conn", fake_open_conn)
-    ag = Agent(App(), "http://main:8080/v1", 10, [], [],
-               [{"url": "http://10.0.0.9:8080/v1", "model": "m1", "provider": "google"}], {},
-               "", "", provider="bigmoe")
+    ag = Agent(App(), "http://main:8080/v1", 10, [], provider="bigmoe")
     ag.request({}, "https://generativelanguage.googleapis.com/v1beta/openai/", "g")
-    ag.request({}, "http://10.0.0.9:8080/v1", "m1")
     ag.request({})
-    assert [b.get("thinking") for _, b in sent] == [None, None, True]  # google swarm: field omitted
+    assert sent[0][1].get("thinking") is None  # google: field omitted
+    assert sent[1][1].get("thinking") is True  # main base resolves to the bigmoe (bool) field
     assert ag.provider_of("https://my-proxy.local/v1") is None
 
 

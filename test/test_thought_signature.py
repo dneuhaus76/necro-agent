@@ -137,33 +137,3 @@ def test_stream_keeps_signature_and_replays_it(env):
         srv.shutdown()
         srv.server_close()
 
-
-def test_complete_tools_keeps_signature(env):
-    """swarm sub-agents go through complete_tools (non-streaming) - same payload."""
-    body = {"choices": [{"message": {"content": None, "tool_calls": [
-        {"id": "c1", "type": "function", "function": {"name": "grep", "arguments": "{}"},
-         "extra_content": {"google": {"thought_signature": SIG}}}]}}]}
-
-    class H(BaseHTTPRequestHandler):
-        def do_POST(self):
-            self.rfile.read(int(self.headers["Content-Length"]))
-            b = json.dumps(body).encode()
-            self.send_response(200)
-            self.send_header("Content-Length", str(len(b)))
-            self.end_headers()
-            self.wfile.write(b)
-
-        def log_message(self, *a):
-            pass
-
-    srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
-    threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
-    try:
-        app = env.App()
-        app.reasoning = False
-        _, calls = app.agent.complete_tools([{"role": "user", "content": "u"}],
-                                           f"http://127.0.0.1:{srv.server_address[1]}", "m")
-        assert calls[0]["extra"]["extra_content"]["google"]["thought_signature"] == SIG
-    finally:
-        srv.shutdown()
-        srv.server_close()

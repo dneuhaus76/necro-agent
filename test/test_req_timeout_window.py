@@ -1,6 +1,6 @@
 """Model-request socket timeout clamps to the running turn's wall-clock deadline.
 
-A long tool call (peer/delegate) inside a turn must not let the next model request
+A long tool call (e.g. peer) inside a turn must not let the next model request
 hang past TURN_TIMEOUT_S: agent._req_timeout() reads app._turn_t0 (set by
 TurnMixin.turn at entry) and caps step_timeout_s with the remaining window."""
 

@@ -40,14 +40,9 @@ The names are mechanical, so you can guess one form from the other:
 | `NECRO_PEER_TURN_TIMEOUT_S` | `peer_turn_timeout_s` | `600` | Max wall time of a peer turn in s (watchdog + HTTP waits; published in the discovery file, the PEER's value is used by callers) |
 | `NECRO_PEER_DIR` | – | `/tmp/necro` | Discovery directory of the Peer-API (modules/io/api.py) |
 | `NECRO_PEER_MAX_HOPS` | `peer_max_hops` | `1` | Max peer hops in one chain (1 = no multi-hop; 2+ = parent-child chains) |
-| `NECRO_PEER_TURN_SUBAGENTS` | `peer_turn_subagents` | `false` | `delegate` available inside peer turns (`consult` always) |
-| `NECRO_SUBAGENT_DELEGATE` | `subagent_delegate` | `false` | Nested `delegate` inside sub-agents (opt-in) |
-| `NECRO_SUBAGENT_MAX_DEPTH` | `subagent_max_depth` | `1` | Max nesting levels for nested delegate (explicit cap) |
 | `NECRO_MAX_OUTPUT_TOKENS` | `max_output_tokens` | `0` (off) | Cap output tokens per request when reasoning is OFF (best effort, server-specific) |
-| `NECRO_SWARM` | – | – | Swarm list `model=url;model=url` (empty = off). Always activates the swarm, even without `remote`. |
-| `NECRO_REMOTE` | `remote` | `false` | Remote mode: cfg swarm + Peer-API/peer tool. `1/true/on` = on, `0/off/false/""` = off. |
-| `NECRO_PEER_API` | `peer_api` | `false` | Own switch for the Peer-API/peer tool only (like `NECRO_SWARM` for the swarm). Does NOT activate the cfg swarm list. |
-| `NECRO_SWARM_CHECK` | – | `30` | Interval in s for the swarm reachability check (modules/io/swarm.py `check_loop`) |
+| `NECRO_REMOTE` | `remote` | `false` | Remote mode: Peer-API/peer tool. `1/true/on` = on, `0/off/false/""` = off. |
+| `NECRO_PEER_API` | `peer_api` | `false` | Own switch for the Peer-API/peer tool only (also enables remote). |
 | `NECRO_API_TOKEN` | – | – | Global Bearer token for the inference server (e.g. OpenRouter); overrides cfg `auth` |
 | `NECRO_TELEGRAM` | – | – | `1` = enable Telegram (like `--telegram`) |
 | `NECRO_TELEGRAM_TOKEN` | `telegram_token` | – | Bot token (only with `--telegram` / `NECRO_TELEGRAM=1`) |
@@ -66,9 +61,8 @@ Config file search order (first file wins): `NECRO_CFG` (exact path) > `./necro.
 |---|---|---|---|
 | `base_url` | str | see above | Inference server URL |
 | `model` | str | see above | Main model |
-| `swarm` | list | – | Delegable models `[{url?, model, provider?}]`; duplicate names need `name@host`; the main model is filtered out; only active with `remote=true` or `NECRO_SWARM` |
-| `remote` | bool | `false` | Remote mode (cfg swarm + Peer-API/peer tool) |
-| `peer_api` | bool | `false` | Peer-API/peer tool only (no cfg swarm) |
+| `remote` | bool | `false` | Remote mode (Peer-API/peer tool) |
+| `peer_api` | bool | `false` | Peer-API/peer tool only |
 | `reasoning` | bool | auto | `true/false` = explicit reasoning level; omit the key = auto-detect at startup (probe) |
 | `show_thinking` | bool | `true` | Startup default for the ^T toggle (thinking blocks) |
 | `show_tools` | bool | `true` | Startup default for the ^O toggle (tool output) |
@@ -80,9 +74,6 @@ Config file search order (first file wins): `NECRO_CFG` (exact path) > `./necro.
 | `peer_host` / `peer_port` | str / int | see above | Peer-API bind |
 | `peer_turn_timeout_s` | int | `600` | Max wall time of a peer turn in s |
 | `peer_max_hops` | int | `1` | Max peer hops in one chain |
-| `peer_turn_subagents` | bool | `false` | `delegate` inside peer turns (`consult` always) |
-| `subagent_delegate` | bool | `false` | Nested `delegate` inside sub-agents |
-| `subagent_max_depth` | int | `1` | Max nesting levels for nested delegate |
 | `max_output_tokens` | int | `0` | Output token cap when reasoning is off (0 = off) |
 | `step_timeout_s` | int | `300` | Socket timeout per model request (s) |
 | `turn_timeout_s` | int | `3600` | Turn timeout (s; 0 = off) |

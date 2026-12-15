@@ -146,7 +146,7 @@ def test_trace_inserts_row():
         db.trace(ts="2026-11-26T12:00:00", model="test-model", session="s1",
                  steps=3, tools=["bash"], error=None,
                  tool_fails=0, tool_chars=100, tools_ms=50,
-                 tool_detail={}, delegates={"calls": 0}, parallel={},
+                 tool_detail={}, parallel={},
                  prompt_tokens=100, completion_tokens=50, latency_ms=1000)
         rows = db.db.execute("SELECT ts, data FROM traces").fetchall()
         assert len(rows) == 1
@@ -165,7 +165,7 @@ def test_trace_multiple_rows():
             db.trace(ts=f"2026-11-26T12:0{i}:00", model="m", session="s",
                      steps=i, tools=[], error=None, tool_fails=0,
                      tool_chars=0, tools_ms=0, tool_detail={},
-                     delegates={}, parallel={}, prompt_tokens=0,
+                     parallel={}, prompt_tokens=0,
                      completion_tokens=0, latency_ms=0)
         rows = db.db.execute("SELECT COUNT(*) FROM traces").fetchone()
         assert rows[0] == 3

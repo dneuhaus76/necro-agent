@@ -14,10 +14,9 @@ class _Agent:
     def __init__(self, n_calls, final="final reply"):
         self.n_calls, self.final = n_calls, final
         self._i = 0
-        self._deleg_fallbacks, self._deleg_steps = 0, 0
 
     def reset_counters(self):
-        self._deleg_fallbacks, self._deleg_steps = 0, 0
+        pass
 
     def compact(self):
         pass
@@ -116,10 +115,9 @@ class _GatedAgent:
         self.release = {}  # (turn, step) -> release Event, set by the test
         self._turn = 0
         self._i = 0
-        self._deleg_fallbacks, self._deleg_steps = 0, 0
 
     def reset_counters(self):
-        self._deleg_fallbacks, self._deleg_steps = 0, 0
+        pass
         self._turn += 1  # per-turn: each turn gets its own call sequence
         self._i = 0
 

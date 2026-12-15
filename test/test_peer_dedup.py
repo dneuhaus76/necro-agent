@@ -28,7 +28,7 @@ def _mk_agent(monkeypatch, inst):
     monkeypatch.setattr(api_mod, "OWN_ID", "me")
     monkeypatch.setattr(api_mod, "peer_health", lambda x, timeout=2: (False, None))
     app = FakeApp()
-    return agent_mod.Agent(app, "http://x/v1", 5, [], [], [], {}, "", ""), api_mod
+    return agent_mod.Agent(app, "http://x/v1", 5, []), api_mod
 
 
 def test_dedup_identical_inflight_peer_call(monkeypatch):

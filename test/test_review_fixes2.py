@@ -1,7 +1,6 @@
 """Regression tests for the 2026-07 review fixes:
 - dedup stale-result race (generation counter, Condition-based)
-- HTTP 4xx non-retryable (inference.HTTPError re-raised by _retry)
-- delegate fallback depth cap (fallback passes its depth explicitly)"""
+- HTTP 4xx non-retryable (inference.HTTPError re-raised by _retry)"""
 import threading
 import time
 
@@ -17,7 +16,7 @@ def _mk_agent():
         def add(self, kind, text="", color=None):
             pass
 
-    return agent_mod.Agent(FakeApp(), "http://x/v1", 5, [], [], [], {}, "", "")
+    return agent_mod.Agent(FakeApp(), "http://x/v1", 5, [])
 
 
 def test_dedup_stale_result_race():
@@ -100,7 +99,7 @@ def test_retry_http_4xx_not_retried():
         def add(self, kind, text="", color=None):
             pass
 
-    ag = agent_mod.Agent(FakeApp(), "http://x/v1", 5, [], [], [], {}, "", "")
+    ag = agent_mod.Agent(FakeApp(), "http://x/v1", 5, [])
     attempts = []
 
     def fn():
@@ -126,7 +125,7 @@ def test_retry_connect_error_still_retries(monkeypatch):
         def add(self, kind, text="", color=None):
             pass
 
-    ag = agent_mod.Agent(FakeApp(), "http://x/v1", 5, [], [], [], {}, "", "")
+    ag = agent_mod.Agent(FakeApp(), "http://x/v1", 5, [])
     attempts = []
 
     def fn():
@@ -138,82 +137,3 @@ def test_retry_connect_error_still_retries(monkeypatch):
     assert ag._retry(fn, "test") == "ok"
     assert len(attempts) == 3
 
-
-def test_fallback_depth_cap_enforced():
-    """delegate_fallback must build its toolset for the DELEGATE's depth, not
-    the parent's. With subagent_max_depth=1 a fallback at depth 1 must NOT
-    contain 'delegate' (the cap), otherwise a nested delegate inside the
-    fallback could re-fire at depth+1 and bypass the cap."""
-    from modules.core import agent as agent_mod
-
-    class FakeApp:
-        stop = threading.Event()
-        messages = []
-        model = "m"
-        def add(self, kind, text="", color=None):
-            pass
-
-    app = FakeApp()
-    # tools_list must contain a delegate tool: subagent_tools() filters the MAIN
-    # toolset by name, an empty list would make the cap check unobservable
-    delegate_tool = {"function": {"name": "delegate"}}
-    ag = agent_mod.Agent(app, "http://x/v1", 5, [delegate_tool], [], [], {}, "", "",
-                         subagent_delegate=True, subagent_max_depth=1)
-    seen = []
-
-    def fake_loop(sysp, task, base, model, log, blk=None, tools=None):
-        seen.append({t["function"]["name"] for t in tools})
-        return "fallback done"
-
-    ag._agent_loop = fake_loop
-    res = ag.delegate_fallback({"url": "http://swarm/v1", "model": "m"}, "task",
-                               RuntimeError("swarm down"), None, depth=1)
-    assert res == "fallback done"
-    assert seen, "fallback loop did not run"
-    assert "delegate" not in seen[0], \
-        f"fallback toolset re-added delegate at cap: {seen[0]}"
-
-    # and below the cap the fallback DOES get delegate (depth 1 < max 2)
-    ag2 = agent_mod.Agent(FakeApp(), "http://x/v1", 5, [delegate_tool], [], [], {}, "", "",
-                          subagent_delegate=True, subagent_max_depth=2)
-    seen2 = []
-    ag2._agent_loop = lambda sysp, task, base, model, log, blk=None, tools=None: (
-        seen2.append({t["function"]["name"] for t in tools}), "ok")[1]
-    ag2.delegate_fallback({"url": "u", "model": "m"}, "task", RuntimeError("x"), None, depth=1)
-    assert "delegate" in seen2[0]
-
-
-def test_delegate_passes_depth_to_fallback():
-    """The real bug path: delegate() -> swarm loop fails -> fallback. The
-    fallback must run with the DELEGATE's depth toolset. With max_depth=2 the
-    delegate at depth 1 gets 'delegate' in its toolset; if the fallback used
-    the parent's depth (0) it would ALSO get delegate - indistinguishable.
-    Distinguish via max_depth=1: delegate at depth 1 has NO delegate; a buggy
-    fallback at depth 0 WOULD have it."""
-    from modules.core import agent as agent_mod
-
-    class FakeApp:
-        stop = threading.Event()
-        messages = []
-        model = "m"
-        def add(self, kind, text="", color=None):
-            pass
-
-    app = FakeApp()
-    ag = agent_mod.Agent(app, "http://x/v1", 5, [], [], [], {}, "", "",
-                         subagent_delegate=True, subagent_max_depth=1)
-    seen = []
-
-    def fake_loop(sysp, task, base, model, log, blk=None, tools=None):
-        names = {t["function"]["name"] for t in tools}
-        seen.append(names)
-        if base == "http://swarm/v1":  # the swarm attempt
-            raise ConnectionError("swarm down")
-        return "fallback done"
-
-    ag._agent_loop = fake_loop
-    res = ag.delegate({"url": "http://swarm/v1", "model": "m"}, "task", None, depth=1)
-    assert res == "fallback done"
-    assert len(seen) == 2, f"expected swarm attempt + fallback, got {len(seen)}"
-    assert "delegate" not in seen[1], \
-        f"fallback toolset has delegate at cap (depth bypass): {seen[1]}"

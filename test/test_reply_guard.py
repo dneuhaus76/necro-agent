@@ -4,13 +4,10 @@ without a necro.cfg in the cwd (no config side effects at import time)."""
 import json
 import subprocess
 import sys
-import threading
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
 
-from modules.core import agent as agent_mod
 from modules.core.agent import Agent, ReplyError, content_of, parse_reply
 
 BODIES = {
@@ -56,94 +53,6 @@ def test_parse_reply_non_json():
     with pytest.raises(ReplyError) as ei:
         parse_reply(b"<html>502 Bad Gateway</html>")
     assert "not JSON" in str(ei.value)
-
-
-# ------------------------------------------------------- end to end: consult
-@pytest.fixture
-def reply_server():
-    """Local OpenAI-style server whose reply body is switched per test."""
-    state = {"name": "ok"}
-
-    class H(BaseHTTPRequestHandler):
-        def do_POST(self):
-            self.rfile.read(int(self.headers.get("Content-Length") or 0))
-            b = json.dumps(BODIES[state["name"]]).encode()
-            self.send_response(200)
-            self.send_header("Content-Length", str(len(b)))
-            self.end_headers()
-            self.wfile.write(b)
-
-        def log_message(self, *a):
-            pass
-
-    srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
-    threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
-    state["base"] = f"http://127.0.0.1:{srv.server_port}/v1"
-    yield state
-    srv.shutdown()
-    srv.server_close()
-
-
-class _App:
-    """Minimal App stand-in: the shared state the Agent touches (no terminal)."""
-    model, reasoning, tag = "test-model", False, None
-
-    def __init__(self):
-        self.messages = [{"role": "system", "content": "sys"}]
-        self.stop, self.conns = threading.Event(), []
-        self.blocks = []
-
-    def add(self, kind, text="", color=None):
-        self.blocks.append(text)
-        return type("B", (), {"kind": kind, "text": text})()
-
-    def append(self, blk, text):
-        blk.text += text
-
-    def set_head(self, blk, head):
-        blk.text = head
-
-
-@pytest.fixture(autouse=True)
-def _fast_retry(monkeypatch):
-    """No backoff sleeps in the tests: one attempt is enough to see the error."""
-    monkeypatch.setattr(agent_mod, "RETRY_ATTEMPTS", 1)
-
-
-def _agent(base):
-    """Agent with a one-model swarm so the consult tool can route to the fake server."""
-    swarm = [{"url": base, "model": "m"}]
-    return Agent(_App(), base, 5, [], [], swarm, {}, "", "")
-
-
-def test_consult_missing_message_is_error_pointer_not_traceback(reply_server):
-    """The observed crash: a reply body without message -> precise error, no TypeError.
-    Since bug-4 fix (2026-12-12) _tool_consult catches ANY error from the local
-    fallback and returns the labelled marker instead of letting it escape."""
-    reply_server["name"] = "null_message"
-    ag, app = _agent(reply_server["base"]), None
-    with pytest.raises(ReplyError) as ei:
-        ag.consult({"url": reply_server["base"], "model": "m"}, "frage")
-    assert "message" in str(ei.value)
-    # through run_tool the local fallback takes over; it fails too (same server),
-    # so a defined marker string comes back - never a TypeError traceback
-    out = ag.run_tool({"name": "consult", "args": json.dumps({"model": "m", "question": "q"})})
-    assert "[local fallback - consulted model unreachable]" in out
-    assert "TypeError" not in out and "Traceback" not in out
-
-
-def test_consult_empty_reply_is_reported(reply_server):
-    reply_server["name"] = "no_content"
-    ag = _agent(reply_server["base"])
-    with pytest.raises(ReplyError) as ei:
-        ag.consult({"url": reply_server["base"], "model": "m"}, "frage")
-    assert "empty reply" in str(ei.value)
-
-
-def test_consult_ok_still_works(reply_server):
-    reply_server["name"] = "ok"
-    ag = _agent(reply_server["base"])
-    assert ag.consult({"url": reply_server["base"], "model": "m"}, "frage") == "hallo"
 
 
 def test_peer_prompt_malformed_reply(monkeypatch):

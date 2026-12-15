@@ -63,8 +63,8 @@ caught the same way: one bad call costs one result, never the turn.
 
 ### Parallelism (`ThreadPoolExecutor`)
 
-Multiple tool calls of one step run in parallel (bash, grep, read_file ...);
-workers scale with online swarm agents (see swarm.md). Each call is timed;
+Multiple tool calls of one step run in parallel (bash, grep, read_file ...)
+in a thread pool. Each call is timed;
 wall time vs. sum of per-call times lands in the trace as a parallelism
 metric.
 
@@ -101,30 +101,11 @@ character estimate):
    tool-call pair) is replaced by an LLM summary. Trimmed original lines
    stay in the DB (`compacted=1`) so `recall()` can still find them.
 
-### Sub-Agents: `delegate` / `consult`
-
-- **`delegate()`** – its own tool loop (max 10 steps) on a swarm agent with
-  its own context but the same (sub-)tools. If the agent fails mid-run due
-  to network/server errors, the main agent takes over the task itself
-  (`delegate_fallback`, local model, same nesting depth). Progress is shown
-  live in the block header (step + elapsed time).
-- **`consult()`** – multi-round consultation: the remote model may ask up to
-  3 follow-up questions (`QUESTION:`), the local agent answers with its full
-  context. Ends when the model is satisfied (`ANSWER:`). Old tool results
-  are trimmed to 2000 chars to avoid context bloat.
-
-Both use `SUB_TOOLS` (tool list minus `delegate`/`consult`/`peer`) — this
-prevents recursion and 409 loops. `subagent_delegate` re-adds `delegate` and
-`consult` below `subagent_max_depth`. Peer turns are different: they use
-`peer_turn_tools(hops)` (see peer-mechanism.md, Recursion Guard), which keeps
-`consult` always, adds `delegate` only when `PEER_TURN_SUBAGENTS` is on
-(default off) and re-adds `peer` while `hops < PEER_MAX_HOPS`.
-
 ### Tool Dispatch
 
 `ToolDispatcher` (`modules/core/tool_dispatch.py`) holds `_TOOL_FNS`, a dict
 of small single-purpose methods per tool (`bash`, `grep`, `read_file`,
-`write_file`, `edit_file`, `recall`, `look`, `delegate`, `consult`, `peer`).
+`write_file`, `edit_file`, `recall`, `look`, `peer`).
 Its `run_tool()` parses the args, looks up the function and catches errors
 (`error: ...`). Known tools without a handler → "unknown tool". The Agent owns
 one dispatcher instance and delegates its `run_tool`/`run_calls`. Tool

@@ -1,5 +1,5 @@
-"""Peer API: a tiny local HTTP server so sibling NECRO instances can delegate
-full agent turns to each other. Ephemeral port (bind 0), discovery via /tmp/necro/necro-{id}.json,
+"""Peer API: a tiny local HTTP server so sibling NECRO instances can hand full
+agent turns to each other. Ephemeral port (bind 0), discovery via /tmp/necro/necro-{id}.json,
 token auth from the discovery file. One-shot: the prompt runs as a normal turn in the peer's UI."""
 import dataclasses
 import json
@@ -38,18 +38,17 @@ def _ensure_peer_dir():
 _RESOLVED = False  # resolve-once guard: after the first resolution nothing re-reads settings
 _CFG_INJECTED = False  # startup injected hop caps via set_peer_cfg(): explicit flag, not a value sentinel
 _DEFAULT_MAX_HOPS = 1        # import-time defaults: resolve only fills values still equal to them
-_DEFAULT_SUBAGENTS = False   # (a monkeypatched or legal non-default value is never overwritten)
 _PEER_TIMEOUT_CACHED = None  # cached timeout default (int), filled on first resolution
 
 
 def _resolve_once():
     """Resolve peer config from the settings SSOT exactly once per process.
 
-    Caches the timeout default and fills the hop caps (PEER_MAX_HOPS /
-    PEER_TURN_SUBAGENTS) unless startup already injected them via set_peer_cfg().
+    Caches the timeout default and fills the hop cap (PEER_MAX_HOPS)
+    unless startup already injected it via set_peer_cfg().
     Later calls are free. A direct global patch by tests always wins: after
     resolution reads use the CURRENT module globals, never a frozen copy."""
-    global _RESOLVED, _CFG_INJECTED, _PEER_TIMEOUT_CACHED, PEER_MAX_HOPS, PEER_TURN_SUBAGENTS
+    global _RESOLVED, _CFG_INJECTED, _PEER_TIMEOUT_CACHED, PEER_MAX_HOPS
     if _RESOLVED:
         return
     try:
@@ -66,8 +65,6 @@ def _resolve_once():
         _RESOLVED = True
     if not _CFG_INJECTED and PEER_MAX_HOPS == _DEFAULT_MAX_HOPS:  # fill only while untouched; set_peer_cfg (production) always wins over settings
         PEER_MAX_HOPS = int(st.peer_max_hops)
-    if not _CFG_INJECTED and PEER_TURN_SUBAGENTS == _DEFAULT_SUBAGENTS:
-        PEER_TURN_SUBAGENTS = bool(st.peer_turn_subagents)
     _PEER_TIMEOUT_CACHED = int(st.peer_turn_timeout_s)
 
 
@@ -407,34 +404,28 @@ def peer_prompt(inst, task, timeout=None, hops=1, budget_left=None):
 # importable standalone (tests patch these globals directly)
 TOOLS = []
 PEER_MAX_HOPS = 1
-PEER_TURN_SUBAGENTS = False
 
 
-def set_peer_cfg(tools, max_hops, subagents):
-    """One config point: necro.py registers the live tool list and hop caps.
+def set_peer_cfg(tools, max_hops):
+    """One config point: necro.py registers the live tool list and hop cap.
     Explicit startup injection - counts as resolved so nothing re-reads settings."""
-    global TOOLS, PEER_MAX_HOPS, PEER_TURN_SUBAGENTS, _RESOLVED, _CFG_INJECTED
+    global TOOLS, PEER_MAX_HOPS, _RESOLVED, _CFG_INJECTED
     _CFG_INJECTED = True  # lazy resolve must not overwrite the injected values
     _RESOLVED = True  # injected values win; no lazy resolve afterwards
     TOOLS = tools
     PEER_MAX_HOPS = max_hops
-    PEER_TURN_SUBAGENTS = subagents
 
 
 def peer_turn_tools(hops):
     """multi-hop: toolset of a PEER turn (hops = hop number of this turn,
     1 = direct call from a local turn). peer: only while hops < PEER_MAX_HOPS
-    (the chain budget in peer_prompt caps the receiver's watchdog). consult: always
-    (bounded, no tools). delegate: only when PEER_TURN_SUBAGENTS is on - a peer
-    that pulls in a third server blocks the caller for the whole sub-run.
+    (the chain budget in peer_prompt caps the receiver's watchdog).
     Local turns are unchanged."""
     _resolve_once()  # free after first call: reads then use the current globals
     names = {t["function"]["name"] for t in TOOLS}
-    keep = set(names) - {"delegate", "peer"}
+    keep = set(names) - {"peer"}
     if hops < PEER_MAX_HOPS:
         keep.add("peer")
-    if PEER_TURN_SUBAGENTS:
-        keep.add("delegate")
     return [t for t in TOOLS if t["function"]["name"] in keep]
 PEER_TOOL = {"type": "function", "function": {"name": "peer", "description":
                   "Delegate a full agent turn to a sibling NECRO instance on this machine "
@@ -625,7 +616,7 @@ class PeerAPI:
             self.app.db_sync()
             self.app.stop.clear()
             # peer turn - toolset is built by App.turn from hops (peer tool only
-            # while hops < limit) and the subagent toggle
+            # while hops < limit)
             self.app._peer_turn = True
             self.app._peer_hops = hops  # hop number of THIS turn in the chain (1 = direct)
             self.app._peer_from = frm  # sender id - bounce filter (no call back to the caller)

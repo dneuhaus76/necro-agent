@@ -13,7 +13,7 @@ import threading
 import time
 
 from modules.core import probe
-from modules.core.agent import CONSULT_TRIM, Agent
+from modules.core.agent import Agent
 from modules.core.sessiondb import SessionDB
 from modules.io import tools
 
@@ -54,29 +54,6 @@ class FakeApp:
         self.stop = threading.Event()
 
 
-def test_consult_local_context_trimmed_to_consult_trim():
-    """Bug 7 (SSOT): the local consult context trims tool results with CONSULT_TRIM
-    (was: hard-coded 2000 next to the CONSULT_TRIM constant)."""
-    app = FakeApp()
-    ag = Agent(app, base="http://local", step_timeout=10, tools_list=[], sub_tools=[],
-               swarm=[], swarm_up={}, agents_md="", agents_md_path="")
-    local_calls = []
-
-    remote_script = ["QUESTION: q1", "ANSWER: final"]
-
-    def complete(msgs, base=None, model=None):
-        if base is not None:
-            return remote_script.pop(0)
-        local_calls.append(msgs)
-        return "ok"
-
-    ag.complete = complete
-    ag.consult({"model": "m", "url": "http://r"}, "question")
-    assert local_calls, "the local model must answer (or the question short-circuits)"
-    tool_msgs = [m for m in local_calls[0] if m.get("role") == "tool"]
-    assert tool_msgs and all(len(m["content"]) <= CONSULT_TRIM for m in tool_msgs)
-
-
 def test_recall_like_wildcards_escaped(tmp_path):
     """Bug 5: a literal '%' in the query must not glob (LIKE fallback path)."""
     p = tmp_path / "n.db"
@@ -100,10 +77,9 @@ def test_write_file_atomic(tmp_path):
 
 
 def test_agent_reset_counters():
-    """Bug 7: App.turn resets the per-turn counters via a public method."""
+    """Bug 7: App.turn resets the per-turn state via a public method."""
     app = FakeApp()
-    ag = Agent(app, base="http://local", step_timeout=10, tools_list=[], sub_tools=[],
-               swarm=[], swarm_up={}, agents_md="", agents_md_path="")
-    ag._deleg_fallbacks, ag._deleg_steps = 3, 7
+    ag = Agent(app, base="http://local", step_timeout=10, tools_list=[])
+    ag._pending_images.append("leak")
     ag.reset_counters()
-    assert ag._deleg_fallbacks == 0 and ag._deleg_steps == 0
+    assert ag._pending_images == []

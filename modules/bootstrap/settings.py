@@ -1,7 +1,7 @@
 """Derived startup settings for NECRO.
 
 build_settings() reads the config once and returns a Settings object with all
-derived values (base URL, model, timeouts, peer/swarm switches). necro.py binds
+derived values (base URL, model, timeouts, peer switches). necro.py binds
 the fields to module globals - one config point, no duplicated values."""
 import os
 from dataclasses import dataclass, field
@@ -18,7 +18,6 @@ DEFAULT_PEER_PORT = 0
 DEFAULT_PEER_TURN_TIMEOUT_S = 600
 DEFAULT_PEER_MAX_HOPS = 1
 DEFAULT_STEP_TIMEOUT_S = 300
-DEFAULT_SUBAGENT_MAX_DEPTH = 1
 DEFAULT_MAX_OUTPUT_TOKENS = 0
 
 
@@ -40,11 +39,7 @@ class Settings:
     step_timeout_s: int = DEFAULT_STEP_TIMEOUT_S
     remote: bool = False
     peer_api: bool = False
-    peer_turn_subagents: bool = False
-    subagent_delegate: bool = False
-    subagent_max_depth: int = DEFAULT_SUBAGENT_MAX_DEPTH
     max_output_tokens: int = DEFAULT_MAX_OUTPUT_TOKENS
-    remote_cfg: bool = False  # REMOTE before PEER_API was merged in (swarm resolution)
 
 
 def build_settings(script_dir) -> Settings:
@@ -78,12 +73,8 @@ def build_settings(script_dir) -> Settings:
 
     s.remote = flag_setting("NECRO_REMOTE", "remote", False, cfg)
     s.peer_api = flag_setting("NECRO_PEER_API", "peer_api", False, cfg)
-    s.peer_turn_subagents = flag_setting("NECRO_PEER_TURN_SUBAGENTS", "peer_turn_subagents", False, cfg)
-    s.subagent_delegate = flag_setting("NECRO_SUBAGENT_DELEGATE", "subagent_delegate", False, cfg)
-    s.subagent_max_depth = int_setting("NECRO_SUBAGENT_MAX_DEPTH", "subagent_max_depth", DEFAULT_SUBAGENT_MAX_DEPTH, cfg)
     s.max_output_tokens = int_setting("NECRO_MAX_OUTPUT_TOKENS", "max_output_tokens", DEFAULT_MAX_OUTPUT_TOKENS, cfg)
 
-    # swarm resolution uses the original REMOTE value (PEER_API adds no swarm)
-    s.remote_cfg = s.remote
+    # peer_api alone enables the peer tool; remote stays the master switch
     s.remote = s.remote or s.peer_api
     return s

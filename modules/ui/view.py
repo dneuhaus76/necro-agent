@@ -82,8 +82,8 @@ class ViewMixin:
             sym = self.cfg.TOOL_EMOJI.get((head.split() or ["?"])[0], self.cfg.MARK_TOOL)  # cfg 'tool_emoji' overrides
             is_edit = head.startswith("edit_file")
             head_segs = [(head, "b")]
-            # swarm/peer tools are highlighted in necro green (_render.ACCENT) instead of dark
-            head_color = _render.ACCENT if (head.split() or ["?"])[0] in ("consult", "peer", "delegate") else _render.MUTED
+            # the peer tool is highlighted in necro green (_render.ACCENT) instead of dark
+            head_color = _render.ACCENT if (head.split() or ["?"])[0] == "peer" else _render.MUTED
             # an error result (convention: it starts with "error:") is painted red
             err = bool(body) and is_err(body[0])
             shown = self.show_edits if is_edit else self.show_tools
@@ -222,16 +222,13 @@ class ViewMixin:
         est = self.ctx_used or self.ctx_est  # real usage once known, cached estimate before
         # ---- footer: blank / --- / > input (wrapped, n_in lines) / --- / * cwd / * stats
         sep = emit([("─" * W, "")], _render.MUTED)
-        # ---- status line (pi-style): left ctx usage, right scroll + swarm availability
+        # ---- status line (pi-style): left ctx usage, right scroll indicator
         pct = min(100.0, est * 100.0 / self.ctx) if self.ctx else 0.0
         cap = getattr(self, "ctx_capped_key", None)
         left = f"{pct:.1f}%/{self.ctx // 1000}k " + (f"(cap {cap})" if cap else "(auto)")
         # status keyed by (url, model) - duplicate names on different hosts stay separate;
         # online models in necro green (_render.ACCENT), offline in the standard dark color
         right_segs = []
-        for a in self.cfg.SWARM:
-            up = self.cfg.swarm_up.get((a["url"], a["model"]))
-            right_segs.append((" %s:%s" % (a["model"], "on" if up else "off"), _render.ACCENT if up else _render.MUTED))
         if self.scroll:  # scroll last: least important, trimmed first when space runs out
             right_segs.append((" ↑%d" % self.scroll, _render.MUTED))
         right = fit(" ".join(t for t, _ in right_segs), max(W - sw(left), 1))

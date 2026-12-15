@@ -11,11 +11,16 @@ import threading
 import time
 
 from modules.core import inference, supervisor
-from modules.ui.render import (
-    WARN,  # SGR for soft warning lines (cfg 'colors' role "warn" applies)
-)
 
 log = logging.getLogger(__name__)
+
+
+def _warn_sgr():
+    """SGR for soft warning lines. Lazy import: core must not depend on ui at
+    module level; reading the constant at call time also picks up cfg 'colors'
+    overrides applied after startup."""
+    from modules.ui.render import WARN
+    return WARN
 
 
 class StagnationGuard:
@@ -69,9 +74,9 @@ class TurnMixin:
         t_steps = None  # step count at exit (set at the break - the new turn may have reset self.step)
         tool_fails, tool_chars, tools_ms = 0, 0, 0
         tool_items = []  # (name, result, ms) per call - per-tool breakdown in the trace
-        self.agent.reset_counters()  # per-turn delegation counters
+        self.agent.reset_counters()
         p_steps = p_wall = p_sum = 0  # parallel tool steps (wall vs sum of per-call ms)
-        from modules.core.context import delegate_stats, tool_detail, tool_stats
+        from modules.core.context import tool_detail, tool_stats
         guard = StagnationGuard()  # consecutive identical tool calls -> abort the turn
         stop_ticker = threading.Event()
         mirror = self._tg_mirror_chats(chat_id)  # telegram active: busy/typing also go to all chats
@@ -135,10 +140,8 @@ class TurnMixin:
                     raise TimeoutError(f"turn timeout after {self.cfg.TURN_TIMEOUT_S} s (NECRO_TURN_TIMEOUT_S)")
                 if self.cfg.REMOTE:  # the peer tool only exists in remote mode - don't glob
                     self.cfg.peer_refresh()  # /tmp + liveness-check siblings for a tool that is not registered
-                self.cfg.swarm_tool_refresh()  # delegate/consult descriptions show live swarm status
                 self.agent.compact()
-                # peer turn: dynamic toolset - peer tool only while
-                # hops < PEER_MAX_HOPS (cfg), delegate/consult only when PEER_TURN_SUBAGENTS (cfg)
+                # peer turn: dynamic toolset - peer tool only while hops < PEER_MAX_HOPS (cfg)
                 if getattr(self, '_peer_turn', False):
                     text, calls = self.agent.stream(tools=self.cfg.peer_turn_tools(getattr(self, '_peer_hops', 1)))
                 else:
@@ -185,7 +188,7 @@ class TurnMixin:
                         tg_milestone += 1
                         self.tg.send(cid, f"⏳ milestone {tg_milestone}: step {i + 1}/{self.cfg.TURN_MAX_STEPS}")
             else:  # for-else runs only when the range is exhausted - a break (queued-turn early start) must NOT warn here
-                self.add("info", f"max steps ({self.cfg.TURN_MAX_STEPS}) reached", color=WARN)  # orange: limit hit, turn still ends cleanly
+                self.add("info", f"max steps ({self.cfg.TURN_MAX_STEPS}) reached", color=_warn_sgr())  # orange: limit hit, turn still ends cleanly
         except Exception as e:
             if self.stop.is_set():
                 # a watchdog timeout sets stop too - tell them apart so the
@@ -198,7 +201,7 @@ class TurnMixin:
             # watchdog timeout / user abort are soft warnings, not errors: orange.
             # A real exception stays red (like an LLM connection failure).
             wd = getattr(self, "_watchdog_fired", None) if self.stop.is_set() else None
-            self.add("error", err, color=WARN if wd is not None or self.stop.is_set() else None)
+            self.add("error", err, color=_warn_sgr() if wd is not None or self.stop.is_set() else None)
             for cid in mirror:  # a telegram user must not wait in silence after an abort
                 try:
                     self.tg.send(cid, f"❌ {err}")
@@ -211,9 +214,6 @@ class TurnMixin:
                                     steps=t_steps if t_steps is not None else self.step, tools=tools, error=err,
                                     tool_fails=tool_fails, tool_chars=tool_chars, tools_ms=tools_ms,
                                     tool_detail=tool_detail(tool_items),  # per-tool breakdown
-                                    delegates=delegate_stats(tool_items, self.agent._deleg_fallbacks,
-                                                            self.agent._deleg_steps,
-                                                            self.agent._deleg_sub),
                                     parallel={"steps": p_steps, "wall_ms": p_wall, "sum_ms": p_sum},
                                     prompt_tokens=self.ctx_used,
                                     completion_tokens=self.last_completion_tokens,

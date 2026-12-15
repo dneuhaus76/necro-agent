@@ -11,7 +11,7 @@ table below with role, index and purpose.
 PALETTE = {
     "user": 216,       # user text, input line, prompt marker
     "text": 244,       # agent answer text (markdown body)
-    "accent": 106,     # header title, emblem, important tool heads, online swarm
+    "accent": 106,     # header title, emblem, important tool heads
     "muted": 240,      # think/tool detail lines, separators, secondary text
     "error": 167,      # error blocks and error text
     "warn": 214,       # soft warnings: turn aborted by watchdog/stop, max steps reached (orange)
@@ -29,7 +29,7 @@ PALETTE = {
 ROLE_DOC = {
     "user": "user text, input line, prompt marker",
     "text": "agent answer text (markdown body)",
-    "accent": "header title, emblem, important tool heads, online swarm",
+    "accent": "header title, emblem, important tool heads",
     "muted": "think/tool detail lines, separators, secondary text",
     "error": "error blocks and error text",
     "warn": "soft warning lines: turn aborted by watchdog/stop, max steps reached (orange)",
@@ -44,7 +44,7 @@ ROLE_DOC = {
 }
 EMOJI = {  # tool head symbols (cfg 'tool_emoji' overrides); "▸" for unknown tools
     "bash": "🦴", "edit_file": "✒️", "write_file": "✒️", "read_file": "📓",
-    "consult": "🕷️", "delegate": "🕷️", "recall": "🧠", "peer": "💀", "grep": "🔍",
+    "recall": "🧠", "peer": "💀", "grep": "🔍",
     "look": "🖼", "thinking": "🧠",  # thinking-line prefix (not a tool head)
     "queued": "⏳",  # queued-prompt head line (not a tool head)
 }

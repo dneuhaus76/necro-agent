@@ -50,14 +50,41 @@ and returns the final answer. No API wrappers, no prompt-engineering glue, no
 - **Multi-hop chains** — a peer turn may call another peer (set `peer_max_hops` ≥ 2),
   so you can build parent → child → grandchild pipelines.
 
-### See it in action
 
-This is a usecase: control NECRO with your mobile. For the terminal variant see "Peering in the terminal" below.
->_Trusted = Local LLM / Untrusted = Cloud_
+### Two sessions, two models (peering in 10 seconds)
 
-| Telegram → Trusted NECRO → Peer (untrusted container) | What the gif shows |
-|:---:|:---|
-| ![Telegram to peer](_assets/telegram-vpn-mobile-necro.gif) | **The full chain:**<br><br>1. **Telegram** — you send a prompt from your phone. The **Trusted NECRO** receives the order and decides whether to delegate. It then writes a precise task description and contacts another session.<br>2. **Peer (untrusted container)** — receives the task via `peer`, runs the hard part on a frontier model (e.g. Gemini), and returns the result.<br>3. Info Only: If you have **free tiers**, you don't have that much token to use. In that picture — you see that red error message. In case of errors or timeouts the parent himself will bring the job to end<br><br>The second half is an SSH session into the untrusted container: the peer's UI displays the incoming task in green — proof that the handoff is a real agent turn, not a hidden API call. |
+Open a second terminal in the **same folder**:
+
+```bash
+# Terminal 1
+NECRO_BASE_URL=http://127.0.0.1:8080/v1 NECRO_MODEL=Qwen3.8-27B NECRO_REMOTE=1 ./necro.py
+
+# Terminal 2 — same project, different model
+NECRO_BASE_URL=http://127.0.0.1:8080/v1 NECRO_MODEL=Ornith1.5-35B NECRO_REMOTE=1 ./necro.py
+```
+
+Both sessions discover each other automatically (shared folder = shared peer
+registry). Now session 1 can `peer` a task to session 2 and vice versa. No config,
+no endpoints, no auth setup.
+
+**Same host, multiple sessions:** you do not need different models to benefit from
+peering. If your model is strong and performant enough, you can run several sessions
+against the **same** inference server and peer between them. Useful when you want
+parallel workstreams on the same codebase (e.g. one session refactors module A while
+another writes tests for module B), or when you want a "fresh context" sibling that
+has not seen the 200 messages of your current session. The model does the heavy
+lifting; the harness keeps the contexts isolated.
+
+> **Multiple sessions on one client:** copy NECRO into its own folder per planned
+> session. Each copy then has its own session DB and does not mix history with the
+> others.
+
+### Peering in the terminal
+
+| Giving orders to a peer | The peer responds with its own turn result |
+|:---:|:---:|
+| ![necro console](_assets/necro-console_dd863ce67d04.gif) | ![necro peer](_assets/necro-console_c9c9ea8e023a.gif) |
+
 
 ### One-liner: spin up an untrusted peer
 
@@ -145,60 +172,6 @@ Minimal `necro.cfg`:
 }
 ```
 
-Two servers, two models. Add the `swarm` list and the main model can **delegate**
-work to them and ask them for a **consult** - directly through their API, no
-peering process needed:
-
-```json
-{
-  "base_url": "http://127.0.0.1:8080/v1",
-  "model": "Qwen3.8-27B",
-  "remote": true,
-  "swarm": [
-    {"url": "http://192.168.1.254:8080/v1", "model": "Ornith1.5-35B"},
-    {"url": "http://192.168.1.253:8080/v1", "model": "Qwen_Qwen3.5-2B-Q4_K_M.gguf"}
-  ]
-}
-```
-
-Each entry needs `url` and `model` (the model name is the identifier the agent
-calls). The `swarm` list is read only while `remote` is on; `NECRO_SWARM` in the
-environment works without it.
-
-### Two sessions, two models (peering in 10 seconds)
-
-Open a second terminal in the **same folder**:
-
-```bash
-# Terminal 1
-NECRO_BASE_URL=http://127.0.0.1:8080/v1 NECRO_MODEL=Qwen3.8-27B NECRO_REMOTE=1 ./necro.py
-
-# Terminal 2 — same project, different model
-NECRO_BASE_URL=http://127.0.0.1:8080/v1 NECRO_MODEL=Ornith1.5-35B NECRO_REMOTE=1 ./necro.py
-```
-
-Both sessions discover each other automatically (shared folder = shared peer
-registry). Now session 1 can `peer` a task to session 2 and vice versa. No config,
-no endpoints, no auth setup.
-
-**Same host, multiple sessions:** you do not need different models to benefit from
-peering. If your model is strong and performant enough, you can run several sessions
-against the **same** inference server and peer between them. Useful when you want
-parallel workstreams on the same codebase (e.g. one session refactors module A while
-another writes tests for module B), or when you want a "fresh context" sibling that
-has not seen the 200 messages of your current session. The model does the heavy
-lifting; the harness keeps the contexts isolated.
-
-> **Multiple sessions on one client:** copy NECRO into its own folder per planned
-> session. Each copy then has its own session DB and does not mix history with the
-> others.
-
-### Peering in the terminal
-
-| Giving orders to a peer | The peer responds (delegated / consulted) |
-|:---:|:---:|
-| ![necro console](_assets/necro-console_dd863ce67d04.gif) | ![necro peer](_assets/necro-console_c9c9ea8e023a.gif) |
-
 ---
 
 ## Telegram (drive it from your phone)
@@ -221,29 +194,16 @@ security model — one allow-list, no auth server.
 Combined with peering, this gives you the full chain shown in the gif above:
 **phone → Telegram → trusted NECRO → peer (untrusted container) → frontier model**.
 
+### See it in action
+
+This is a usecase: control NECRO with your mobile. For the terminal variant see "Peering in the terminal" below.
+>_Trusted = Local LLM / Untrusted = Cloud_
+
+| Telegram → Trusted NECRO → Peer (untrusted container) | What the gif shows |
+|:---:|:---|
+| ![Telegram to peer](_assets/telegram-vpn-mobile-necro.gif) | **The full chain:**<br><br>1. **Telegram** — you send a prompt from your phone. The **Trusted NECRO** receives the order and decides whether to delegate. It then writes a precise task description and contacts another session.<br>2. **Peer (untrusted container)** — receives the task via `peer`, runs the hard part on a frontier model (e.g. Gemini), and returns the result.<br>3. Info Only: If you have **free tiers**, you don't have that much token to use. In that picture — you see that red error message. In case of errors or timeouts the parent himself will bring the job to end<br><br>The second half is an SSH session into the untrusted container: the peer's UI displays the incoming task in green — proof that the handoff is a real agent turn, not a hidden API call. |
+
 ---
-
-## Swarm (delegate / consult)
-
-A swarm is a list of other models (each on its own inference server) that the main
-model can use as **sub-agents**:
-
-- `delegate` — hands a self-contained task to a swarm agent. It runs its own tool loop
-  (bash, read_file, ...) in the same working directory and returns the result.
-- `consult` — bot-to-bot consultation: the swarm agent may ask up to 3 follow-up
-  questions, which you answer (it sees only your answers, not your full context).
-  Good for second opinions and reviews.
-
-Both tools are only registered when a `swarm` is configured in `necro.cfg`.
-
-**Ping-pong protection (quick & dirty):** sub-agents do not receive the
-`delegate`/`consult`/`peer` tools, so a sibling cannot hand tasks back to the master
-while it is busy. Note: this is a tool-level guard, not a hard guarantee — the model
-can still be prompted to do such things.
-
-**Nested delegate (opt-in):** `subagent_delegate` (default `false`) re-adds `delegate`
-to sub-agents for parallel decomposition. Nesting is explicitly capped by
-`subagent_max_depth` (default 1 = direct delegate only, no nesting).
 
 ## How the pieces connect
 
@@ -258,8 +218,7 @@ Explanation in
 - **Tiny harness** — one main script plus a few modules, Python 3 standard library only, no dependencies to install
 - **Automatic context size** — NECRO queries the inference server for the model's current context window at startup; no manual `ctx_window` needed
 - **Telegram bot** — drive a session from your phone; chat-ID whitelist keeps strangers out
-- **Peer & Swarm** — NECRO instances talk to each other: a fleet of containers can work on the same project in parallel
-- **Sub-agents** — `delegate` (hand a task to another model) and `consult` (bot-to-bot dialogue with follow-up questions)
+- **Peering** — NECRO instances talk to each other: a fleet of containers can work on the same project in parallel
 - **Safety breaks for unattended runs** — per-turn wall-clock timeout and per-session turn cap
 - **SQLite session DB** with `recall` — keyword search over past sessions (last 7 days)
 
@@ -273,15 +232,14 @@ Deeper dives live in `_docs/`:
 |-----|---------|
 | [`startparams.md`](_docs/startparams.md) | All configuration sources: CLI flags, env vars, `necro.cfg` keys |
 | [`providers.md`](_docs/providers.md) | Provider profiles and the model probe (`/model`) |
-| [`agent-lifecycle.md`](_docs/agent-lifecycle.md) | The agent loop: turns, steps, tool execution, sub-agents |
+| [`agent-lifecycle.md`](_docs/agent-lifecycle.md) | The agent loop: turns, steps, tool execution |
 | [`peer-mechanism.md`](_docs/peer-mechanism.md) | How sibling instances discover each other and delegate turns |
-| [`swarm.md`](_docs/swarm.md) | Swarm sub-agents: delegate/consult, name resolution, availability checks |
 | [`telegram.md`](_docs/telegram.md) | Telegram bridge: long polling, whitelist, commands |
 | [`tools.md`](_docs/tools.md) | Core tools: bash, grep, read/write, look, recall, output caps |
 | [`data-model.md`](_docs/data-model.md) | Session DB (SQLite) schema and pruning |
 | [`tui-rendering.md`](_docs/tui-rendering.md) | Terminal UI: rendering, colors, keys |
 | [`security.md`](_docs/security.md) | Guardrails for unattended operation |
-| [`architecture.md`](_docs/architecture.md) | Diagrams: local session and Telegram, each with peer / delegate / consult |
+| [`architecture.md`](_docs/architecture.md) | Diagrams: local session and Telegram, each with peering |
 
 ### Releases
 
@@ -291,7 +249,7 @@ Deeper dives live in `_docs/`:
 
 ## Safety warning
 
-Peer/swarm is a young idea — it works, but it was not built with enormous care for
+Peering is a young idea — it works, but it was not built with enormous care for
 safety (no auth on the peer API, quick & dirty ping-pong guard). Do not run it
 unattended on a machine where that matters yet. The untrusted-container pattern
 mitigates this: the powerful model never gets your credentials.

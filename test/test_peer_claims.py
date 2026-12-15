@@ -237,7 +237,7 @@ def _agent_setup(api, monkeypatch, inst):
     monkeypatch.setattr(api_mod, "peer_claim", fake_claim)
     monkeypatch.setattr("modules.core.helpers._peer_recent_guard", lambda *a, **k: None)
     # peer_max_hops=2: the claim tests run a peer turn that calls a peer (hop 2)
-    ag = agent_mod.Agent(app, "http://x/v1", 5, [], [], [], {}, "", "", peer_max_hops=2)
+    ag = agent_mod.Agent(app, "http://x/v1", 5, [], peer_max_hops=2)
     return api_mod, app, ag, calls, claims
 
 

@@ -11,9 +11,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "modules"))
 
 from modules.core import context as ctx
 from modules.core import providers
-from modules.io import swarm
 from modules.ui import render as r
-from modules.ui import subagent
 from modules.ui import view as viewmod
 
 # ---------------- context.py ----------------
@@ -75,55 +73,6 @@ def test_thinking_field_for_profiles_and_bases():
     assert providers.thinking_field("https://googleapis.com/foo", True) is None
 
 
-# ---------------- swarm.py ----------------
-
-def test_from_env_parses_model_url_pairs():
-    # a token with no '=' is a model with empty url -> falls back to base
-    out = swarm.from_env("gpt=http://a:1;claude=;badline", base="http://base:9")
-    assert out == [
-        {"url": "http://a:1", "model": "gpt"},
-        {"url": "http://base:9", "model": "claude"},
-        {"url": "http://base:9", "model": "badline"},
-    ]
-
-
-def test_from_env_empty_and_whitespace():
-    assert swarm.from_env("  ;  ;", base="http://b:1") == []
-
-
-def test_find_exact_and_qualified_and_closest():
-    swarm_list = [
-        {"url": "http://a:1", "model": "m1"},
-        {"url": "http://a:2", "model": "m1"},  # duplicate model name
-        {"url": "http://b:3", "model": "m2"},
-    ]
-    # exact match
-    agent, err = swarm.find("m2", swarm_list, base="http://base:9", model="main")
-    assert err is None and agent["url"] == "http://b:3"
-    # qualified 'model@hostname' disambiguates duplicates (first match wins)
-    agent, err = swarm.find("m1@a", swarm_list, base="http://base:9", model="main")
-    assert err is None and agent["url"] == "http://a:1"
-    # closest by ratio when no exact hit -> returned as a 'did you mean' error
-    _, err = swarm.find("mm2", swarm_list, base="http://base:9", model="main")
-    assert err is not None and "did you mean 'm2'" in err
-    # no hit at all -> error
-    _, err = swarm.find("zzz", swarm_list, base="http://base:9", model="main")
-    assert err is not None
-
-
-def test_workers_scales_with_online_and_caps():
-    swarm_list = [
-        {"url": "http://a:1", "model": "m1"},
-        {"url": "http://b:2", "model": "m2"},
-        {"url": "http://c:3", "model": "m3"},
-    ]
-    up = {("http://a:1", "m1"): True, ("http://b:2", "m2"): True, ("http://c:3", "m3"): False}
-    assert swarm.workers(up, swarm_list, base=4, cap=8) == 6  # 4 + 2 online
-    # capped at cap
-    up_all = {k: True for k in up}
-    assert swarm.workers(up_all, swarm_list, base=6, cap=7) == 7  # 6 + 3 = 9 -> cap 7
-
-
 # ---------------- render.py ----------------
 
 def test_chunks_wraps_by_display_width():
@@ -153,29 +102,6 @@ def test_fg_bg_role_keys_present():
     for role in ("user", "text", "accent", "muted", "error"):
         assert r.fg(role)
         assert r.bg(role)
-
-
-# ---------------- subagent.py ----------------
-
-def test_tool_names_joins_names():
-    tools = [
-        {"function": {"name": "read_file"}},
-        {"function": {"name": "write_file"}},
-        {"function": {"name": "grep"}},
-    ]
-    assert subagent.tool_names(tools) == "read_file, write_file, grep"
-
-
-def test_tool_names_empty_and_none():
-    assert subagent.tool_names([]) == ""
-    assert subagent.tool_names(None) == ""
-
-
-def test_progress_head_delegate_and_consult():
-    h = subagent.progress_head("worker", step=3, max_steps=10, elapsed=42, kind="delegate")
-    assert "delegate (worker)" in h and "3/10" in h and "42s" in h
-    h2 = subagent.progress_head("q", step=1, max_steps=1, elapsed=0, kind="consult")
-    assert "consult (q)" in h2 and "1/1" in h2 and "0 follow-ups left" in h2
 
 
 # ---------------- view.py ----------------

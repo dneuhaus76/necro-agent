@@ -45,8 +45,6 @@ def test_watchdog_abort_renders_orange(tmp_path, monkeypatch):
                              "typing": staticmethod(lambda cid: None)})()
 
     class _HangAgent:  # stream() waits for stop -> RuntimeError('aborted')
-        def __init__(self):
-            self._deleg_fallbacks, self._deleg_steps = 0, 0
         def reset_counters(self): pass
         def compact(self): pass
         def stream(self, tools=None):
@@ -83,8 +81,6 @@ def test_max_steps_notice_renders_orange(tmp_path, monkeypatch):
     from modules.ui.render import WARN
 
     class _CallAgent:  # every step returns a tool call -> loop hits the cap
-        def __init__(self):
-            self._deleg_fallbacks, self._deleg_steps = 0, 0
         def reset_counters(self): pass
         def compact(self): pass
         def stream(self, tools=None):
@@ -112,7 +108,6 @@ def test_max_steps_notice_renders_orange(tmp_path, monkeypatch):
         REMOTE = False
         TG_MILESTONE_EVERY = 10**9
         peer_refresh = staticmethod(lambda: None)
-        swarm_tool_refresh = staticmethod(lambda: None)
 
     app.cfg = _Cfg()
     necro.App.turn(app, chat_id=None)
@@ -128,8 +123,6 @@ def test_real_exception_stays_red(tmp_path, monkeypatch):
     app.tg = None
 
     class _Boom:
-        def __init__(self):
-            self._deleg_fallbacks, self._deleg_steps = 0, 0
         def reset_counters(self): pass
         def compact(self): pass
         def stream(self, tools=None): raise RuntimeError("boom")
@@ -150,7 +143,6 @@ def test_real_exception_stays_red(tmp_path, monkeypatch):
         REMOTE = False
         TG_MILESTONE_EVERY = 10**9
         peer_refresh = staticmethod(lambda: None)
-        swarm_tool_refresh = staticmethod(lambda: None)
 
     app.cfg = _Cfg()
     necro.App.turn(app, chat_id=None)

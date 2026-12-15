@@ -13,7 +13,7 @@ import time
 # Fallback list used only when the App does not provide SLASH_CMDS (tests that
 # build an App without __init__). The real SSOT lives in necro.py.
 _FALLBACK_SLASH_CMDS = ("/help", "/status", "/quit", "/clear", "/new", "/model", "/cd",
-                        "/review", "/test", "/plan", "/tree")
+                        "/tree")
 
 
 def word_bounds(buf, cur):

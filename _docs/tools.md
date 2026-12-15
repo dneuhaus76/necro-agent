@@ -101,8 +101,6 @@ App state); dispatch and result handling live in `modules/core/tool_dispatch.py`
   path. Wants the model the image again, it calls `look` again.
 - Pending images are a **list**, not one slot: two parallel `look` calls in
   one step both survive.
-- Available in `TOOLS`, `SUB_TOOLS` (a `delegate_fallback` runs on the local
-  model with mmproj) and in peer turns.
 
 ## Atomic writes (crash safety)
 
@@ -148,8 +146,8 @@ sees exactly this prefix; the turn trace counts `error:` results as
 ## Parallel execution (`run_calls`)
 
 - A single tool call runs on the calling thread (no pool overhead).
-- Multiple calls of one step run in parallel in a `ThreadPoolExecutor`;
-  workers = 4 base + 1 per online swarm agent, cap 8 (see swarm.md).
+- Multiple calls of one step run in parallel in a `ThreadPoolExecutor`
+  (`TOOL_WORKERS` in core.tool_dispatch).
 - Tool blocks are created first (in call order) so the UI shows them in
   order; only the execution is parallel.
 - Results come back in call order, so the tool messages stay aligned with the

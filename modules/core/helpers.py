@@ -47,8 +47,6 @@ def _peer_recent_guard(recent, guard, pid, task):
     return None
 RETRY_ATTEMPTS = 8  # max model requests before giving up (tests may monkeypatch this)
 RETRY_MAX_WAIT = 10  # cap of exponential backoff, seconds (tests may monkeypatch this)
-# max model requests inside one sub-agent (delegate) loop
-DELEG_STEPS = 10
 # Transient error types worth retrying. Everything else (TypeError, KeyError,
 # AttributeError) is a programming error: retrying it 8x only hides the bug.
 TRANSIENT_ERRS = (OSError, http.client.HTTPException, ValueError)
@@ -171,7 +169,7 @@ def retry_call(fn, app, what="API"):
         if attempt == attempts_max - 1 or app.stop.is_set():
             raise err  # the real cause, never None
         wait = min(2 ** attempt, max_wait)
-        app.add("info", f"{what}: {type(err).__name__} - Retry in {wait} s (Versuch {attempt + 1}/{attempts_max}) …")
+        app.add("info", f"{what}: {type(err).__name__} - Retry in {wait} s (attempt {attempt + 1}/{attempts_max}) …")
         t0 = t.time()
         while t.time() - t0 < wait:
             if app.stop.is_set():

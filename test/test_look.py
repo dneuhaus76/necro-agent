@@ -95,7 +95,7 @@ def test_look_empty(tmp_path):
 def _agent():
     app = type("A", (), {"messages": [{"role": "system", "content": "sys"}],
                          "stop": threading.Event(), "model": "m"})()
-    return Agent(app, "http://local", 5, [], [], [], {}, "", "")
+    return Agent(app, "http://local", 5, [])
 
 
 def test_look_tool_result_is_a_plain_string(tmp_path):

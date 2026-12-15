@@ -50,7 +50,7 @@ def test_outbound_task_states_the_need_protocol(monkeypatch):
         return "ok"
 
     monkeypatch.setattr(api_mod, "peer_prompt", fake_prompt)
-    ag = agent_mod.Agent(FakeApp(), "http://x/v1", 5, [], [], [], {}, "", "")
+    ag = agent_mod.Agent(FakeApp(), "http://x/v1", 5, [])
     assert ag.run_tool({"name": "peer", "args": {"task": "explain foo"}}) == "ok"
     assert "don't peer back" in sent["task"]  # bounce rule still in force
     assert sent["task"].endswith("explain foo")  # the user task stays last

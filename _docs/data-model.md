@@ -120,7 +120,6 @@ Per turn, `App.turn()` (necro.py) writes one row into `traces` with:
 - **Flow:** `steps`, `tools` (list of called tools), `error`
 - **Quality:** `tool_fails`, `tool_chars`
 - **Speed:** `tools_ms`, `tool_detail` (per-tool breakdown), `parallel` (steps/wall_ms/sum_ms)
-- **Delegation:** `delegates` (fallbacks + sub-agent steps)
 - **Tokens:** `prompt_tokens`, `completion_tokens`, `latency_ms`
 
 This data serves A/B comparisons and the self-improvement loop. `ts` is

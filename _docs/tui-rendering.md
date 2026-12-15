@@ -5,7 +5,7 @@ the work: `modules/ui/view.py` (`draw()`, `build()`, `render()` - the screen
 state and the incremental-draw caches), `modules/ui/keys.py` (input handling)
 and `modules/ui/render.py` (pure text/Markdown functions, no App state).
 
-The view reads its settings (version, markers, spinner, swarm list) from
+The view reads its settings (version, markers, spinner) from
 `self.cfg`, a `SimpleNamespace` that `necro.py` builds once and binds as a
 class attribute on `App`. No module global is written at runtime.
 
@@ -29,7 +29,7 @@ y+1:    ─ separator ─
 y+2..:  input line(s) – wrapped at the right edge (pi-style), '›' or spinner
 y+2+n:  ─ separator ─
 y+3+n:  cwd line (git branch; flashes 3 s after a cwd change)
-y+4+n:  status line (left: ctx % / window; right: scroll + swarm on/off)
+y+4+n:  status line (left: ctx % / window; right: scroll indicator)
 ```
 
 `ch` (content height) = `H - 9 - (n_in - 1)` – wrapped input lines take room
@@ -117,7 +117,7 @@ $ ./necro.py --colors
 cfg 'colors' = role -> 256-color index (0-255). Defaults:
   user         216  user text, input line, prompt marker
   text         244  agent answer text (markdown body)
-  accent       106  header title, emblem, important tool heads, online swarm
+  accent       106  header title, emblem, important tool heads
   muted        240  think/tool detail lines, separators, secondary text
   error        167  error blocks and error text
   telegram      38  telegram info line
@@ -144,8 +144,7 @@ as a comment, so the help sits next to the setting.
 ^t thinking · ^o tools · ^x edits
 ↑/↓ history · PgUp/PgDn scroll · Alt+Enter newline
 TAB complete (/commands) · Esc abort / close menu · ^c clear (idle) / abort (busy)
-/help · /status · /model [name] · /compact · /tg_menu_update · /tg_menu_remove · /cd <dir> · /clear|/new
-/review /test /plan · /quit
+/help · /status · /model [name] · /compact · /tg_menu_update · /tg_menu_remove · /cd <dir> · /clear|/new · /tree · /quit
 ```
 
 `/help` and `/status` are read-only: they answer immediately, even while a turn

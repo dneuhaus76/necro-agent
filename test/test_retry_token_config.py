@@ -4,8 +4,8 @@
    far away from the cause). It must retry with backoff and finally raise.
 2. Peer-API token was compared with '!=' (byte-wise) - with peer_host 0.0.0.0
    that leaks the token prefix over the LAN. Now secrets.compare_digest.
-3. necro.cfg keys subagent_delegate / subagent_max_depth / max_output_tokens
-   were read and documented but missing from config.KNOWN -> "unknown key".
+3. necro.cfg key max_output_tokens was read and documented but missing from
+   config.KNOWN -> "unknown key".
 """
 import threading
 import time as _real_time
@@ -105,9 +105,7 @@ def test_token_ok_accepts_only_the_exact_token():
 
 
 def test_config_knows_the_documented_opt_in_keys():
-    """Bug 3: the three opt-in keys must not be reported as unknown."""
-    assert validate({"subagent_delegate": True, "subagent_max_depth": 2,
-                     "max_output_tokens": 512}) == []
+    """Bug 3: the opt-in key must not be reported as unknown."""
+    assert validate({"max_output_tokens": 512}) == []
     # wrong types are still caught (the point of KNOWN)
-    assert validate({"subagent_delegate": "yes"})
     assert validate({"max_output_tokens": True})  # bool is not an int here
