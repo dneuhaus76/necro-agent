@@ -18,7 +18,7 @@ jobs:
       contents: write  # needed to push the git tag after a successful build
     steps:
       - name: Checkout (full history for version bump check)
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7   # current major (2026-12); major tag floats to latest patch
         with:
           fetch-depth: 0
 
