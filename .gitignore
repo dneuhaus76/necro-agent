@@ -9,6 +9,9 @@
 !emblem
 !AGENTS.md
 !.release-sync
+!.nojekyll
+!index.html
+!VERSION
 !plan/
 !_docs/
 _docs/*.lock
