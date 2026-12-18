@@ -382,16 +382,21 @@ def peer_prompt(inst, task, timeout=None, hops=1, budget_left=None):
             fb = int(inst.get("peer_turn_timeout_s", _peer_timeout_default())) * 2 + 30
         except (ValueError, TypeError):
             fb = _peer_timeout_default() * 2 + 30  # malformed value in the discovery file -> settings SSOT
-        timeout = min(fb, budget_left + 30) if budget_left is not None else fb  # chain budget wins when set
+        # a budget-capped caller must also cover the peer's queue wait (the worker
+        # waits up to PEER_BUSY_WAIT_MAX_S for a running turn): budget_left + queue
+        # + 30. A smaller wait would abort the caller while the peer is still
+        # running the task - the same double-execution risk the +30 below prevents.
+        timeout = min(fb, budget_left + PEER_BUSY_WAIT_MAX_S + 30) if budget_left is not None else fb
     # cwd travels with the task: the peer resolves relative paths against its own
     # dir otherwise, and a silent wrong file is worse than a failed call
     body = {"task": task, "from": _own_id(), "hops": hops, "cwd": os.getcwd()}
     if budget_left is not None:
         body["budget_left"] = budget_left
-    req = urllib.request.Request(f"http://{host}:{inst['port']}/api/prompt",
-                                 json.dumps(body).encode(),
-                                 {"Content-Type": "application/json", "X-Necro-Token": inst["token"]})
-    try:
+    try:  # the request build is inside the try: a malformed discovery entry
+        # (missing token/port) must become an error string, not a raw KeyError
+        req = urllib.request.Request(f"http://{host}:{inst['port']}/api/prompt",
+                                     json.dumps(body).encode(),
+                                     {"Content-Type": "application/json", "X-Necro-Token": inst["token"]})
         with urllib.request.urlopen(req, timeout=timeout) as r:
             o = json.loads(r.read())
     except Exception as e:
@@ -715,6 +720,8 @@ def _make_handler(api):
                 try:
                     n = min(int(self.headers.get("Content-Length", 0)), 1_000_000)  # cap: no memory exhaustion
                     d = json.loads(self.rfile.read(n))
+                    if not isinstance(d, dict):
+                        return self._ok(400, {"error": "body must be a JSON object"})
                     child = str(d.get("child", ""))
                     if child:
                         peer_set_claim(child, d.get("from") or "?", d.get("op", "claim"))
@@ -726,6 +733,8 @@ def _make_handler(api):
             try:
                 n = min(int(self.headers.get("Content-Length", 0)), 1_000_000)  # cap: no memory exhaustion
                 d = json.loads(self.rfile.read(n))
+                if not isinstance(d, dict):
+                    return self._ok(400, {"error": "body must be a JSON object"})
                 task = d.get("task", "")
                 frm = d.get("from") or "?"  # sender's id (own id would be a lie)
                 hops = d.get("hops", 1)  # hop number of the receiving turn
@@ -756,7 +765,11 @@ def _make_handler(api):
             # must already be in the context when ITS turn runs (not the next one's).
             ev = threading.Event()
             app._peer_queue.put((msg, frm, ev, hops, budget_left, cwd))
-            ev.wait(timeout=api.peer_turn_timeout)
+            # queue wait (worker waits up to PEER_BUSY_WAIT_MAX_S for a running
+            # turn) + turn (watchdog caps it at peer_turn_timeout) + 30 s slack:
+            # a wait shorter than that reports "(no output)" while the turn still
+            # runs - the caller may then retry and the task runs twice
+            ev.wait(timeout=api.peer_turn_timeout + PEER_BUSY_WAIT_MAX_S + 30)
             # only messages of THIS turn - a turn that ended without a new assistant
             # reply (error/abort/timeout) must return '(no output)', not a stale reply
             # from an earlier conversation. matched by IDENTITY, not by index -

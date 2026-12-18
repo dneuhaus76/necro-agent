@@ -4,6 +4,7 @@ busy status in the peer list + idle-first routing."""
 import json
 import threading
 import time
+import urllib.error
 import urllib.request
 
 import pytest
@@ -181,8 +182,8 @@ def test_peer_prompt_direct_call_omits_budget(api, monkeypatch):
 
 
 def test_peer_prompt_timeout_capped_by_budget(api, monkeypatch):
-    """the caller's HTTP wait is capped by the remaining chain budget (+30 s),
-    not the peer's full configured timeout."""
+    """the caller's HTTP wait is capped by the remaining chain budget + the
+    peer's queue wait (+30 s), not the peer's full configured timeout."""
     api_mod, p, app = api
     d = json.loads(p.path.read_text())
     d["peer_turn_timeout_s"] = 1234
@@ -196,7 +197,9 @@ def test_peer_prompt_timeout_capped_by_budget(api, monkeypatch):
     monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
     inst = json.loads(p.path.read_text())
     api_mod.peer_prompt(inst, "task", hops=2, budget_left=10)
-    assert captured["timeout"] == 10 + 30  # budget wins over the peer's 1234 s
+    # budget 10 + queue wait cap (PEER_BUSY_WAIT_MAX_S) + 30 - the budget wins
+    # over the peer's 1234 s, but must still cover a peer queue wait
+    assert captured["timeout"] == 10 + api_mod.PEER_BUSY_WAIT_MAX_S + 30
 
 
 # ------------------------------------------------------------- agent level
@@ -251,6 +254,36 @@ def test_tool_peer_no_forward_peer(api, monkeypatch):
     app._peer_from, app._peer_hops = "A", 1
     r = ag.run_tool({"name": "peer", "args": {"task": "t"}})
     assert r.startswith("error: no sibling NECRO instance found")
+
+
+def _post_raw(p, path, body_bytes):
+    """POST raw bytes to an endpoint - for malformed-body tests. Returns
+    (status, parsed body); a 4xx raises HTTPError, which is captured here."""
+    req = urllib.request.Request(
+        f"http://127.0.0.1:{p.port}{path}", body_bytes,
+        {"Content-Type": "application/json", "X-Necro-Token": p.token})
+    try:
+        with urllib.request.urlopen(req, timeout=10) as r:
+            return r.status, json.loads(r.read())
+    except urllib.error.HTTPError as e:
+        return e.code, json.loads(e.read())
+
+
+def test_prompt_non_object_body_rejected(api):
+    """a JSON body that is not an object (list/number) must get a 400, not crash
+    the handler thread (AttributeError on .get)."""
+    api_mod, p, app = api
+    status, body = _post_raw(p, "/api/prompt", b"[1,2]")
+    assert status == 400
+    assert "JSON object" in body["error"]
+
+
+def test_claim_non_object_body_rejected(api):
+    """same guard on /api/claim: a non-object body must get a 400."""
+    api_mod, p, app = api
+    status, body = _post_raw(p, "/api/claim", b"123")
+    assert status == 400
+    assert "JSON object" in body["error"]
 
 
 def test_prompt_accepts_missing_budget(api):
