@@ -368,7 +368,8 @@ def peer_prompt(inst, task, timeout=None, hops=1, budget_left=None):
     local turn); budget_left: remaining wall-clock seconds of the whole chain
     (the receiver's watchdog is capped by it). timeout: wall time of the peer
     turn + queue wait (default: the peer's own configured peer_turn_timeout_s,
-    read from its discovery file, capped by budget_left)."""
+    read from its discovery file; a budget-capped caller also covers the
+    receiver's queue wait, PEER_BUSY_WAIT_MAX_S)."""
     import urllib.request
     host = inst.get("ip") or "127.0.0.1"  # cross-container peers use their real IP
     if timeout is None:
@@ -690,8 +691,11 @@ def close_all():
         api.close()
 def _make_handler(api):
     class H(BaseHTTPRequestHandler):
-        timeout = api.peer_turn_timeout + 30  # a full agent turn can take minutes; +30 s so the
-                                         # response still goes out after ev.wait() times out
+        timeout = api.peer_turn_timeout + PEER_BUSY_WAIT_MAX_S + 30  # queue wait (worker
+                                         # waits up to PEER_BUSY_WAIT_MAX_S) + turn (watchdog
+                                         # caps it at peer_turn_timeout) + 30 s slack: the
+                                         # socket must outlive ev.wait(), else a response
+                                         # write can fail in the worst-case timing
         def log_message(self, *a):
             pass
         def _ok(self, code, obj):
