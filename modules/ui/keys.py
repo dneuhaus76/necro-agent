@@ -16,7 +16,7 @@ _FALLBACK_SLASH_CMDS = ("/help", "/status", "/quit", "/clear", "/new", "/model",
                         "/tree")
 
 
-def word_bounds(buf, cur):
+def word_bounds(buf: str, cur: int) -> tuple[int, str]:
     """Start index + text of the word under the cursor (the TAB-completion unit)."""
     start = cur
     while start > 0 and buf[start - 1] not in " \t":
@@ -26,7 +26,7 @@ def word_bounds(buf, cur):
 class KeyHandler:
     """Key handling for the App (mixin): expects the App state (buf, cur, rx,
     menu, history, ...) and the App methods ins/submit/abort to exist."""
-    def key(self, c):
+    def key(self, c: str) -> None:
         # /tree list menu open: Enter confirms, 'd' deletes the selected line,
         # Esc closes; any other key closes the menu and is handled normally
         # (typing must not be eaten)
@@ -81,7 +81,9 @@ class KeyHandler:
                 # '@' menu open: keep the candidate list in sync with the typed word
                 names = sorted(n for n, _, _ in getattr(self, "_skills", []) if n.startswith(m.group(1)))
                 self.menu, self.menu_sel = (names or ["(no matches)"]), 0
-    def paste(self, text):
+    PASTE_MAX = 50  # cap: long sessions must not grow the paste store unbounded
+
+    def paste(self, text: str) -> None:
         """Bracketed paste: a single line goes in as typed text; a multi-line block
         becomes a marker '[paste #N +X lines]' (pi style) so the prompt line stays
         readable. submit() expands the marker back to the full block via
@@ -91,14 +93,17 @@ class KeyHandler:
             return
         self._paste_n += 1
         self.pastes[self._paste_n] = text
+        # evict oldest entries beyond the cap (dict preserves insertion order)
+        while len(self.pastes) > self.PASTE_MAX:
+            del self.pastes[next(iter(self.pastes))]
         lines = text.count("\n") + 1
         self.ins(f"[paste #{self._paste_n} +{lines} lines]")
-    def expand_pastes(self, t):
+    def expand_pastes(self, t: str) -> str:
         """Replace '[paste #N ...]' markers with the stored block text. A marker
         with no stored content stays literal (typed or copied marker text)."""
         return re.sub(r"\[paste #(\d+)( \+\d+ lines)?\]",
                       lambda m: self.pastes.get(int(m[1]), m[0]), t)
-    def _menu_confirm(self):
+    def _menu_confirm(self) -> bool:
         """Enter/TAB while the dropdown is open: insert the selected candidate
         into the word being typed and close the menu. Returns False when there
         is nothing to pick (menu closed or '(no matches)')."""
@@ -119,7 +124,7 @@ class KeyHandler:
         self.cur = start + len(full) + len(extra)
         self.menu, self.menu_sel, self._tab_cycle, self._tab_i = None, 0, None, 0
         return True
-    def _tab_apply(self, cands, typed_dir, name, start, cur, b, single_extra=""):
+    def _tab_apply(self, cands: list[str], typed_dir: str, name: str, start: int, cur: int, b: str, single_extra: str = "") -> None:
         """Shared TAB cycle logic (commands and files): no-match popup, single-candidate
         insert (+ single_extra), longest common prefix, then cycling."""
         if not cands:  # no match: popup only (no text change)
@@ -155,7 +160,7 @@ class KeyHandler:
             self.buf, self.cur = b[:start] + full + b[cur:], start + len(full)
             self._tab_cycle = cands  # remember the list for the mid-cycle TABs
             self.menu, self.menu_sel = cands, self._tab_i % len(cands)  # popup follows the cycle
-    def tab_complete(self):
+    def tab_complete(self) -> None:
         """bash-like TAB completion: '/' commands (single slash) and file names
         (relative to cwd); a unique directory gets a trailing '/'."""
         b, cur = self.buf, self.cur
@@ -191,7 +196,7 @@ class KeyHandler:
         typed_dir = word[:word.rfind("/") + 1] if "/" in word else ""
         single_extra = "/" if len(cands) == 1 and os.path.isdir(os.path.join(d, cands[0])) else ""
         self._tab_apply(cands, typed_dir, name, start, cur, b, single_extra)
-    def hist_nav(self, up):
+    def hist_nav(self, up: bool) -> bool:
         """Arrow up/down walks the prompt history (terminal-like). Up starts from
         the newest entry (even over a user-typed line - the user asked for the
         arrows to be history-only, no content scroll); Down walks back to the
@@ -206,7 +211,7 @@ class KeyHandler:
         self.cur = len(self.buf)
         return True
     WHEEL_LINES = 3  # lines per wheel notch (terminal convention)
-    def mouse(self, b, press):
+    def mouse(self, b: int, press: bool) -> None:
         """Mouse report (button code b, press/release) - only the wheel acts:
         it scrolls the content area, so the transcript is reachable without
         touching the prompt history (arrows stay history-only)."""
@@ -216,7 +221,7 @@ class KeyHandler:
             self.scroll = max(0, self.scroll - self.WHEEL_LINES)
         else:  # wheel up: back into the transcript (draw() clamps to the top)
             self.scroll += self.WHEEL_LINES
-    def csi(self, p, f):
+    def csi(self, p: str, f: str) -> None:
         # one page = the visible content area (H - 9: 2 header + 1 separator +
         # 6 footer lines); H - 5 scrolled 4 lines past the viewport per press
         page = max(shutil.get_terminal_size((80, 24)).lines - 9, 1)
@@ -250,7 +255,7 @@ class KeyHandler:
             self.scroll = max(0, self.scroll - page)
         elif f == "~" and p == "3":
             self.buf = self.buf[:self.cur] + self.buf[self.cur + 1:]
-    def feed(self, s):
+    def feed(self, s: str) -> None:
         self.rx += s
         self.rx_time = time.time()
         while self.rx:

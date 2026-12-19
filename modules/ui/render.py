@@ -10,9 +10,9 @@ import unicodedata
 from modules.core import palette as _palette
 
 _PAL = dict(_palette.PALETTE)
-def fg(role):
+def fg(role: str) -> str:
     return "38;5;%d" % _PAL[role]
-def bg(role):
+def bg(role: str) -> str:
     return "48;5;%d" % _PAL[role]
 # named SGR constants, one per role that the UI code uses directly
 USER, TEXT, ACCENT, MUTED, ERROR = (fg(r) for r in ("user", "text", "accent", "muted", "error"))
@@ -22,7 +22,7 @@ TELEGRAM = fg("telegram")  # telegram info line
 _EDIT_DEL = ";" + fg("edit_text") + ";" + bg("edit_del_bg")  # text on removed lines
 _EDIT_ADD = ";" + fg("edit_text") + ";" + bg("edit_add_bg")  # text on added lines
 _CODE = ";" + fg("code_text") + ";" + bg("panel_bg")  # code block style
-def set_palette(p):
+def set_palette(p: dict) -> None:
     """rebuild the SGR constants from an effective palette (cfg 'colors')."""
     global USER, TEXT, ACCENT, MUTED, ERROR, WARN, QUEUED, TELEGRAM, _EDIT_DEL, _EDIT_ADD, _CODE
     _PAL.update(p)
@@ -37,7 +37,7 @@ _CW = {}  # per-char width cache - cw() was the hottest function in the profile
          # (2x unicodedata lookups per char); Unicode width semantics are immutable
          # cap: a pathological stream of unique chars must not grow this unboundedly
 _CW_CAP = 10_000
-def cw(ch):
+def cw(ch: str) -> int:
     w = _CW.get(ch)
     if w is None:
         if unicodedata.category(ch) in ("Mn", "Me", "Cf"):
@@ -51,20 +51,20 @@ def cw(ch):
         if len(_CW) < _CW_CAP:  # bounded: drop the cap check on every hit
             _CW[ch] = w
     return w
-def sw(s):
+def sw(s: str) -> int:
     """Display width of a string (wide/combining chars handled, cached per char)."""
     if s.isascii():  # U+0000-007F has no combining/wide chars -> 1 column/char
         return len(s)
     return sum(cw(ch) for ch in s)
 OSC = re.compile(r"\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?")  # \x1b]..BEL or \x1b]..ST
-def clean(s):
+def clean(s: str) -> str:
     """Strip control sequences so tool output cannot corrupt the screen. OSC (\x1b]..,
     e.g. a window-title set by a bash command) is removed first - the two-byte ESC
     strip alone would eat only '\x1b]' and leave the payload as visible garbage."""
     s = s.replace("\t", "    ")
     s = OSC.sub("", s)
     return re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]|\x1b[@-Z\\-_]|[\x00-\x08\x0b-\x1f\x7f]", "", s)
-def chunks(s, w):
+def chunks(s: str, w: int) -> list[str]:
     w, res, cur, n = max(w, 1), [], "", 0
     for ch in s:
         c = cw(ch)
@@ -73,7 +73,7 @@ def chunks(s, w):
         cur += ch
         n += c
     return res + [cur]
-def fit(s, w):
+def fit(s: str, w: int) -> str:
     """Trim s to at most w columns - a line wider than the terminal wraps and
     scrolls the whole screen, desynchronising the incremental draw."""
     if sw(s) <= w:
@@ -86,7 +86,7 @@ def fit(s, w):
         out += ch
         n += c
     return out
-def sgr(base, st):
+def sgr(base: str, st: str) -> str:
     """@stable | verified: 2026-11 - frozen: change only on failing test or hard requirement
     Build an SGR escape sequence from a palette role and style flags."""
     s = "\x1b[0;" + base
@@ -97,15 +97,15 @@ def sgr(base, st):
     s += (";" + fg("error")) * ("e" in st)  # error text overrides the block base color
     return s + "m"
 ERR_PREFIX = "error:"
-def is_err(text):
+def is_err(text: object) -> bool:
     """True when a tool result / system message is an error (convention: it starts
     with 'error:' - see core.agent.run_tool). Used to paint errors in red."""
     return isinstance(text, str) and text.lstrip().lower().startswith(ERR_PREFIX)
-def emit(segs, base, pre=""):
+def emit(segs: list[tuple[str, str]], base: str, pre: str = "") -> str:
     return pre + "".join(sgr(base, st) + t for t, st in segs if t) + "\x1b[0m"
 INL = re.compile(r"`[^`]+`|\*\*[^*]+\*\*|\*[^*\s][^*]*\*")
 LINK = re.compile(r"\[([^\]]+)\]\(([^)]+)\)")
-def inline(t, st=""):
+def inline(t: str, st: str = "") -> list[tuple[str, str]]:
     t, out, p = LINK.sub(r"\1 (\2)", t), [], 0
     for m in INL.finditer(t):
         if m.start() > p:
@@ -115,7 +115,7 @@ def inline(t, st=""):
                    (g[2:-2], st + "b") if g.startswith("**") else (g[1:-1], st + "i"))
         p = m.end()
     return out + ([(t[p:], st)] if p < len(t) else [])
-def wrap_segs(segs, width):
+def wrap_segs(segs: list[tuple[str, str]], width: int) -> list[list[tuple[str, str]]]:
     """@stable | verified: 2026-11 - frozen: change only on failing test or hard requirement
     Word-wrap styled segments to a fixed width; returns a list of segment lists."""
     width, lines, cur = max(width, 1), [[]], 0
@@ -142,7 +142,7 @@ def wrap_segs(segs, width):
     return lines
 MENU_ROWS = 5  # dropdown height cap: the menu may never cover more than 5 rows
 
-def menu_block(items, sel, width):
+def menu_block(items: list[str], sel: int, width: int) -> list[str]:
     """Vertical dropdown menu: at most MENU_ROWS lines, a window around the
     selection. The selected row is bold ACCENT with a '▸' marker. Returns one
     styled line per row. Pure render - no state writes (the prompt mirror in
@@ -158,7 +158,7 @@ def menu_block(items, sel, width):
         style = f"\x1b[0;1;{ACCENT}m" if i == sel else f"\x1b[0;{MUTED}m"
         lines.append(f"{style}{txt}{' ' * max(0, width - sw(txt))}\x1b[0m")
     return lines
-def diff_view(src, old, new, count=None):
+def diff_view(src: str, old: str, new: str, count: int | None = None) -> str:
     """Numbered diff of one edit (old-file line numbers) for display and model context.
     count: when given (>1), the note says how many occurrences were replaced."""
     start = src[:src.index(old)].count("\n") + 1
@@ -183,7 +183,7 @@ def diff_view(src, old, new, count=None):
     if count and count > 1:
         out.append(f"...[replaced all {count} occurrences]")
     return "\n".join(out)
-def cut_segs(segs, w):
+def cut_segs(segs: list[tuple[str, str]], w: int) -> list[tuple[str, str]]:
     """Trim styled segments to w columns. When text is lost, the last visible
     column becomes an ellipsis so a cut cell is visibly cut, not silently wrong."""
     out, n, lost = [], 0, False
@@ -214,7 +214,7 @@ def cut_segs(segs, w):
         out.pop()
     out.append(("…", out[-1][1] if out else ""))
     return out
-def table_lines(rows, width, base):
+def table_lines(rows: list[str], width: int, base: str) -> list[str]:
     """Render a Markdown table block: bold header, dash rule, padded data rows.
     The separator row (|---|---|) is consumed, not displayed. Cell content goes
     through inline(), so `code`, **bold** and links render styled instead of
@@ -268,7 +268,7 @@ def table_lines(rows, width, base):
     out += [fmt(r, "") for r in body]
     return out
 TASK = {" ": "\u2610", "x": "\u2611"}  # "- [ ]" / "- [x]" checkboxes; a checklist marker is a symbol, not emoji
-def md_lines(text, width, base):
+def md_lines(text: str, width: int, base: str) -> list[str]:
     out, code, rows, i = [], False, text.split("\n"), 0
     while i < len(rows):
         ln = rows[i]

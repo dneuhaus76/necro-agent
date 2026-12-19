@@ -23,7 +23,7 @@ from modules.ui.render import (
 
 _GIT_BRANCH = None
 _GIT_BRANCH_AT = 0.0
-def git_branch():
+def git_branch() -> str:
     """Current git branch (cached ~5 s so branch switches show up); '' if not a repo or on error."""
     global _GIT_BRANCH, _GIT_BRANCH_AT
     now = time.monotonic()
@@ -37,7 +37,7 @@ def git_branch():
     return _GIT_BRANCH
 
 _PEERS_CACHE = None  # (monotonic_ts, [(id, alive)]) - cached ~5 s like git_branch()
-def peer_ids():
+def peer_ids() -> list[tuple[str, bool]]:
     """Sibling instances from the discovery dir as [(short_id, alive)]; own id excluded.
     Cached ~5 s so draw() stays fast; [] when the Peer-API is off or on error."""
     global _PEERS_CACHE
@@ -61,7 +61,7 @@ def peer_ids():
 
 class ViewMixin:
     # ---- rendering
-    def render(self, b, w):
+    def render(self, b: object, w: int) -> list[str]:
         key = (w, len(b.text), self.think, self.show_tools, self.show_edits, b.color)
         if b.key == key:
             return b.lines
@@ -133,7 +133,7 @@ class ViewMixin:
                 L += [emit(seg, base) for seg in wrap_segs([(ln, "")], w)]
         b.key, b.lines = key, L
         return L
-    def build(self, w):
+    def build(self, w: int) -> list[str]:
         L = []
         with self.lock:
             for b in self.blocks:
@@ -142,7 +142,7 @@ class ViewMixin:
                     L.append("")
                 L += bl
         return L
-    def input_lines(self, spin, W):
+    def input_lines(self, spin: str, W: int) -> tuple[list[str], int, int]:
         """The input as wrapped plain lines (pi-style: wrap at the right edge instead
         of a one-line scrolling window). Spinner frame while busy, '›' otherwise.
         While a dropdown menu is open, the prompt line mirrors the selected entry
@@ -168,7 +168,7 @@ class ViewMixin:
         ci = self.cur + (2 if show_buf else 1)  # no '›' marker while echoing a bare word
         row = max(bisect.bisect_right(starts, ci) - 1, 0)
         return lines, row, 1 + sw(text[starts[row]:ci])
-    def draw(self, spin_only=False):
+    def draw(self, spin_only: bool = False) -> None:
         W, H = shutil.get_terminal_size((80, 24))
         spin = self.cfg.SPINNER[int(time.time() * 10) % 10] if self.busy else " "
         inp_plain, cur_row, cur_col = self.input_lines(spin, W)
