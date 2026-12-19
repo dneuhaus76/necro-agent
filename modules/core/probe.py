@@ -94,7 +94,7 @@ def _bigmoe_model_info(base, model, ctx_fallback, token):
     fails (caller uses the fallback, which then says so)."""
     try:
         c, u, _ = _conn(base, 3, token)
-        _empty_path_guard(u)  # fail early when the base url has no hostname (helper was dead code)
+        _empty_path_guard(u)  # fail early when the base url has no hostname
         try:
             # the runner serves the endpoint at the root ('/api/info'); the base path
             # ('/v1/api/info') is the fallback for a proxied base url

@@ -102,5 +102,5 @@ def test_startup_publishes_config_model(peer_env, monkeypatch):
     from modules.io.api import PeerAPI as P
     sig = inspect.signature(P.__init__)
     assert "model" in sig.parameters and "url" in sig.parameters
-    src = inspect.getsource(necro.main)
+    src = inspect.getsource(necro._setup_peer)
     assert "model=app.model" in src and "url=BASE" in src

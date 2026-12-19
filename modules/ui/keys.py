@@ -155,7 +155,7 @@ class KeyHandler:
             self.buf, self.cur = b[:start] + full + b[cur:], start + len(full)
             self.menu, self.menu_sel = cands, 0
         else:  # subsequent TABs: cycle through the candidates (no trailing '/': stay on this level)
-            self._tab_i += 1  # was never incremented (always cand 0)
+            self._tab_i += 1  # increment so the next TAB cycles to the next candidate
             full = typed_dir + cands[self._tab_i % len(cands)]
             self.buf, self.cur = b[:start] + full + b[cur:], start + len(full)
             self._tab_cycle = cands  # remember the list for the mid-cycle TABs

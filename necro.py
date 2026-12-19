@@ -18,26 +18,9 @@ from types import SimpleNamespace
 
 _SCRIPT_DIR = Path(__file__).resolve().parent
 from modules.bootstrap.config import (
-    cap as _cap,
-)
-from modules.bootstrap.config import (
-    cap_key as _cap_key,
-)
-from modules.bootstrap.config import (
-    db_path,
-    num,
-)
-from modules.bootstrap.config import (
-    flag_setting as _flag_setting,
-)
-from modules.bootstrap.config import (
-    int_setting as _int_setting,
-)
-from modules.bootstrap.config import (
-    load_cfg as _load_cfg,
-)
-from modules.bootstrap.config import (
-    read_version as _read_version_file,
+    cap as _cap, cap_key as _cap_key, db_path, num,
+    flag_setting as _flag_setting, int_setting as _int_setting,
+    load_cfg as _load_cfg, read_version as _read_version_file,
 )
 from modules.bootstrap.settings import build_settings as _build_settings
 
@@ -659,44 +642,16 @@ class App(KeyHandler, TurnMixin, ViewMixin):
         except Exception as e:  # log, do not swallow: /clear must survive a pruning failure
             print(f"necro: prune failed: {type(e).__name__}: {e}", file=sys.stderr)
         startup_info(self)  # main info (emblem + status lines) like at startup
-    def submit(self, t=None):
-        # t: explicit text (queued prompt after a turn) - the input line was
-        # already cleared at queue time, so buf is only the source for typed text
-        if t is None:
-            t = self.expand_pastes(self.buf.strip())
-        if not t:  # empty input: cancel a queued prompt when busy, else no-op
-            if self.busy and self._queued:
-                self.cancel_queued()
-            return
-        if getattr(self, "_skills", None) and "@" in t:  # '@skill' -> load instruction (tests build App without __init__)
+    def _expand_input(self, t: str) -> str:
+        """Expand @skill references in the input text."""
+        if getattr(self, "_skills", None) and "@" in t:  # tests build App without __init__
             paths = {n: p for n, p, _ in self._skills}
             t = re.sub(r"@([A-Za-z0-9_-]+)",
                         lambda m: f"@{m.group(1)} (skill: read_file {paths[m.group(1)]} first)"
                         if m.group(1) in paths else m.group(0), t)
-        if t == "/quit":  # quit also mid-turn: an explicit quit intent must not wait for a tool call
-            if self.busy:
-                self.abort()
-                self.add("info", "abort: laufender Turn wird beendet …")
-            self.quit = True
-            return
-        if t in TG_INSTANT_CMDS:  # read-only queries answered NOW, also while busy (no queue wait)
-            self.history = (self.history + [t])[-100:]  # still recallable via arrows
-            self._hist_i = len(self.history)
-            self.buf, self.cur, self.tab_hint, self.menu = "", 0, "", None
-            self.add("info", HELP_TUI if t == "/help" else self.status_text())
-            return
-        if self.busy:  # queue - prompt moves into a queued block, input line stays free
-            if self._queued:  # a queued prompt already pending: replace it
-                self.cancel_queued()
-            self._queued_text = t
-            # queued head line (QUEUED_TAG, rendered MUTED by view.py) + indented prompt body
-            self._queued_block = self.add("user", f"{QUEUED_TAG}\n  ↳ {t}")
-            self._queued = True  # a plain Enter while busy: resubmit after the turn
-            self.buf, self.cur, self.tab_hint, self.menu = "", 0, "", None
-            return
-        self.history = (self.history + [t])[-100:]
-        self._hist_i = len(self.history)
-        self.buf, self.cur, self.tab_hint, self.menu = "", 0, "", None
+        return t
+    def _dispatch_cmd(self, t: str) -> None:
+        """Route a non-queued, non-busy command string to its handler."""
         if t in ("/clear", "/new"):  # /new = /clear (same context reset as Telegram /new)
             self.clear_session()
         elif t == "/tree" or t.startswith("/tree "):
@@ -720,92 +675,116 @@ class App(KeyHandler, TurnMixin, ViewMixin):
             else:
                 os.chdir(d)
                 self._note_cwd()  # flash + branch cache invalidation
-                self.messages[0] = {"role": "system", "content": system_prompt()}  # prompt states the cwd
+                self.messages[0] = {"role": "system", "content": system_prompt()}
                 self.add("info", f"cd: {os.getcwd()}")
         else:
             self._start_turn(t, t)
-    def tg_submit(self, text, chat_id, sender=""):
+    def submit(self, t=None):
+        if t is None:
+            t = self.expand_pastes(self.buf.strip())
+        if not t:  # empty input: cancel a queued prompt when busy, else no-op
+            if self.busy and self._queued:
+                self.cancel_queued()
+            return
+        t = self._expand_input(t)
+        if t == "/quit":  # quit also mid-turn: an explicit quit intent must not wait for a tool call
+            if self.busy:
+                self.abort()
+                self.add("info", "abort: laufender Turn wird beendet …")
+            self.quit = True
+            return
+        if t in TG_INSTANT_CMDS:  # read-only queries answered NOW, also while busy (no queue wait)
+            self.history = (self.history + [t])[-100:]
+            self._hist_i = len(self.history)
+            self.buf, self.cur, self.tab_hint, self.menu = "", 0, "", None
+            self.add("info", HELP_TUI if t == "/help" else self.status_text())
+            return
+        if self.busy:  # queue - prompt moves into a queued block, input line stays free
+            if self._queued:
+                self.cancel_queued()
+            self._queued_text = t
+            self._queued_block = self.add("user", f"{QUEUED_TAG}\n  ↳ {t}")
+            self._queued = True
+            self.buf, self.cur, self.tab_hint, self.menu = "", 0, "", None
+            return
+        self.history = (self.history + [t])[-100:]
+        self._hist_i = len(self.history)
+        self.buf, self.cur, self.tab_hint, self.menu = "", 0, "", None
+        self._dispatch_cmd(t)
+    def tg_submit(self, text: str, chat_id, sender: str = "") -> None:
         """Telegram message: same as a typed turn, but the final agent reply goes back to the chat."""
         if not isinstance(chat_id, (int, str)) or not str(chat_id).strip():
             # a None/dict id would be compared as "None"/"{}" and silently denied
             self.tg.send(chat_id, f"(bad chat id {chat_id!r} - ignored)")
             return
-        whitelisted = str(chat_id) in TG_CHATS  # empty whitelist = nobody (deny-all)
-        if not whitelisted:
+        if str(chat_id) not in TG_CHATS:  # empty whitelist = nobody (deny-all)
             self.tg.send(chat_id, f"(unknown chat {chat_id} - not in the whitelist)")
             return
         cmd, arg = tg_command(text)  # '/model@necro_bot x' -> ('/model', 'x')
-        if cmd == "/stop":  # only /stop interrupts (not bare "stop")
-            if self.busy:
-                self.abort()
-                self.tg.send(chat_id, "stop: unterbreche aktuellen Turn …")
-            else:
-                self.tg.send(chat_id, "stop: no active turn")
-            return
-        if cmd in ("/help", "/commands") or text == "help":  # list the Telegram commands
+        if cmd == "/stop":
+            self._tg_stop(chat_id)
+        elif cmd in ("/help", "/commands") or text == "help":
             self.tg.send(chat_id, TG_COMMANDS)
-            return
-        if cmd == "/new":  # new session (same reset as the TUI /clear)
+        elif cmd == "/new":
             self.clear_session()
             self.tg.send(chat_id, "new: new session (context reset)")
-            return
-        if cmd == "/quit":  # stop the app from Telegram (mid-turn: abort first, no waiting)
+        elif cmd == "/quit":
             if self.busy:
                 self.abort()
             self.tg.send(chat_id, "quit: NECRO is shutting down ...")
             self.quit = True
-            return
-        if cmd == "/status":  # same text as the TUI /status (shared status_text)
+        elif cmd == "/status":
             self.tg.send(chat_id, self.status_text())
-            return
-        if cmd == "/model":  # details / switch, same implementation as the TUI
+        elif cmd == "/model":
             self.tg.send(chat_id, self.model_command(arg))
-            return
-        if cmd == "/tg_menu_update":  # push the command menu to Telegram
+        elif cmd == "/tg_menu_update":
             self.tg.send(chat_id, self.tg_menu_update())
-            return
-        if cmd == "/tg_menu_remove":  # clear the Telegram command menu
+        elif cmd == "/tg_menu_remove":
             self.tg.send(chat_id, self.tg_menu_remove())
-            return
-        if cmd == "/compact":  # compact the context now; must not race a running turn
-            if self.busy:
-                self._tg_queued = (text, chat_id, sender)  # runs right after this turn
-                self.tg.send(chat_id, "(queued - runs after the current turn)")
-                return
-            self.compact_command(chat_id)
-            return
-        if cmd == "/tree":  # list branch points / cut the context at point n
+        elif cmd == "/compact":
+            self._tg_compact(chat_id, text, sender)
+        elif cmd == "/tree":
             self.tg.send(chat_id, self.tg_branch_text(arg) or "branch: done")
-            return
-        if cmd == "/tg_sendfile":  # send a local file as a Telegram document (no LLM roundtrip)
-            path = arg.strip()
-            if not path:
-                self.tg.send(chat_id, "usage: /tg_sendfile <path>")
-                return
-            try:  # no isfile pre-check: TOCTOU - the send must handle a vanished file itself
-                r = self.tg.send_file(chat_id, path)
-                if isinstance(r, dict) and r.get("ok"):
-                    self.tg.send(chat_id, f"sent: {os.path.basename(path)}")
-                else:
-                    self.tg.send(chat_id, f"send failed: {r}")
-            except Exception as e:
-                self.tg.send(chat_id, f"send error: {type(e).__name__}: {e}")
-            return
-        if cmd.startswith("/") and cmd not in TG_KNOWN:  # typo: answer instead of spending a turn
-            print(f"necro: unknown tg command from {chat_id}: {cmd}", file=sys.stderr)  # debug trail for typos
+        elif cmd == "/tg_sendfile":
+            self._tg_sendfile(chat_id, arg)
+        elif cmd.startswith("/") and cmd not in TG_KNOWN:  # typo: answer instead of spending a turn
+            print(f"necro: unknown tg command from {chat_id}: {cmd}", file=sys.stderr)
             self.tg.send(chat_id, f"unknown command {cmd}\n\n{TG_COMMANDS}")
-            return
-        if self.busy:
-            # same queue behaviour as the TUI - the prompt runs right after
-            # this turn instead of being dropped with "(busy - wait)"
+        elif self.busy:
             self._tg_queued = (text, chat_id, sender)
             self.tg.send(chat_id, "(queued - runs after the current turn)")
+        else:
+            ack = "✓" + (f" ({chat_id} in whitelist)" if str(chat_id) in TG_CHATS else "")
+            self.tg.send(chat_id, ack)
+            self._start_turn(f"[telegram:{sender}] {text}" if sender else f"[telegram] {text}", text, chat_id)
+
+    def _tg_stop(self, chat_id) -> None:
+        if self.busy:
+            self.abort()
+            self.tg.send(chat_id, "stop: unterbreche aktuellen Turn …")
+        else:
+            self.tg.send(chat_id, "stop: no active turn")
+
+    def _tg_compact(self, chat_id, text: str, sender: str) -> None:
+        if self.busy:
+            self._tg_queued = (text, chat_id, sender)  # runs right after this turn
+            self.tg.send(chat_id, "(queued - runs after the current turn)")
+        else:
+            self.compact_command(chat_id)
+
+    def _tg_sendfile(self, chat_id, arg: str) -> None:
+        path = arg.strip()
+        if not path:
+            self.tg.send(chat_id, "usage: /tg_sendfile <path>")
             return
-        # acknowledge receipt (short): whitelisted senders get the
-        # '(userid in whitelist)' prefix; the final reply is the completion milestone
-        ack = "✓" + (f" ({chat_id} in whitelist)" if str(chat_id) in TG_CHATS else "")
-        self.tg.send(chat_id, ack)
-        self._start_turn(f"[telegram:{sender}] {text}" if sender else f"[telegram] {text}", text, chat_id)
+        try:  # no isfile pre-check: TOCTOU - the send must handle a vanished file itself
+            r = self.tg.send_file(chat_id, path)
+            if isinstance(r, dict) and r.get("ok"):
+                self.tg.send(chat_id, f"sent: {os.path.basename(path)}")
+            else:
+                self.tg.send(chat_id, f"send failed: {r}")
+        except Exception as e:
+            self.tg.send(chat_id, f"send error: {type(e).__name__}: {e}")
     def poll_tg(self):
         """One Telegram poll (event loop): deliver a queued message as a turn.
         Safe when Telegram is disabled (self.tg is None) - the guard is what
@@ -888,66 +867,54 @@ def poll_timeout(app):
 def colors_help():
     """Print the color roles (role, index, purpose) - the help for cfg 'colors'."""
     print(f"cfg 'colors' = role -> 256-color index (0-255). Defaults:\n{_palette.table()}")
-def main():
-    # --telegram enables the Telegram client (default: off); token from NECRO_TELEGRAM_TOKEN or cfg 'telegram_token'
-    args = sys.argv[1:]
-    if "--colors" in args:  # help only: no terminal, no config, no threads needed
-        colors_help()
+def _setup_peer(app) -> None:
+    """Start the peer API and discovery in remote mode. No-op when not REMOTE."""
+    if not REMOTE:
         return
-    tg_enabled = "--telegram" in args or os.environ.get("NECRO_TELEGRAM") == "1"
-    if not sys.stdin.isatty():
-        sys.exit("necro: stdin is not a terminal")
-    app, fd = App(), sys.stdin.fileno()
-    start_background(app)  # daemon thread (model probe)
-    if REMOTE:  # peer-API + sibling discovery only in remote mode
-        from modules.io.api import PeerAPI  # peer discovery + HTTP API
-        # model/url are published in the discovery file (a parent sees which model a sibling runs)
-        app.peer = PeerAPI(app, host=PEER_HOST, port=PEER_PORT, peer_turn_timeout=PEER_TURN_TIMEOUT_S,
-                           model=app.model, url=BASE_URL,
-                           tools_list=[t["function"]["name"] for t in TOOLS])
-        peer_refresh()
-    if tg_enabled:
-        token = os.environ.get("NECRO_TELEGRAM_TOKEN") or CFG.get("telegram_token")
-        if not token:
-            app.add("error", "Telegram: no token (NECRO_TELEGRAM_TOKEN or cfg 'telegram_token')")
-        else:
-            from modules.io.tg import (
-                TelegramBot,  # lazy: only when --telegram / NECRO_TELEGRAM=1
-            )
-            app.tg = TelegramBot(token, fmt=str(CFG.get("telegram_format", "markdown")).lower(),
-                                 rich=str(CFG.get("telegram_rich", "auto")).lower(),
-                                 whitelist=TG_CHATS)  # stranger routing + token guard
-            # the command menu is NOT pushed at startup: Telegram keeps the last
-            # menu, and a silent push on every start overwrites a manual change.
-            # The user pushes it on demand with /tg_menu_update.
-            app.tg_chats = TG_CHATS  # stranger alerts
-            # greet the whitelisted chats ONLY once per chat (persistent flag in data/):
-            # crash-restarts or frequent redeploys would otherwise spam the same emblem.
-            # Delete the flag file to get the greeting back on the next start.
-            greet_flag = DB_PATH.parent / ".tg_greeted"  # derived from the SSOT DB path
-            def _tg_greet():
-                if greet_flag.exists():
-                    return  # already greeted earlier in this data dir: stay silent
-                emblem = load_emblem()  # emblem as greeting (preformatted); fallback text
-                for _cid in TG_CHATS:
-                    if emblem:
-                        app.tg.send_pre(_cid, emblem)
-                    else:
-                        app.tg.send(_cid, "Telegram: active")
-                try:
-                    greet_flag.touch()  # mark as greeted (best effort: never block startup)
-                except OSError:
-                    pass
-            supervisor.submit(_tg_greet, "tg-greet")
-    startup_info(app)  # main info (emblem + status lines); /clear shows the same
+    from modules.io.api import PeerAPI  # lazy: only in remote mode
+    app.peer = PeerAPI(app, host=PEER_HOST, port=PEER_PORT, peer_turn_timeout=PEER_TURN_TIMEOUT_S,
+                       model=app.model, url=BASE_URL,
+                       tools_list=[t["function"]["name"] for t in TOOLS])
+    peer_refresh()
+
+def _setup_telegram(app) -> None:
+    """Initialize the Telegram bot. No-op when disabled or no token found."""
+    tg_enabled = "--telegram" in sys.argv[1:] or os.environ.get("NECRO_TELEGRAM") == "1"
+    if not tg_enabled:
+        return
+    token = os.environ.get("NECRO_TELEGRAM_TOKEN") or CFG.get("telegram_token")
+    if not token:
+        app.add("error", "Telegram: no token (NECRO_TELEGRAM_TOKEN or cfg 'telegram_token')")
+        return
+    from modules.io.tg import TelegramBot  # lazy: only when --telegram / NECRO_TELEGRAM=1
+    app.tg = TelegramBot(token, fmt=str(CFG.get("telegram_format", "markdown")).lower(),
+                         rich=str(CFG.get("telegram_rich", "auto")).lower(),
+                         whitelist=TG_CHATS)
+    app.tg_chats = TG_CHATS  # stranger alerts
+    # greet once per data dir: crash-restarts would otherwise spam the same emblem
+    greet_flag = DB_PATH.parent / ".tg_greeted"
+    def _tg_greet():
+        if greet_flag.exists():
+            return
+        emblem = load_emblem()
+        for _cid in TG_CHATS:
+            if emblem:
+                app.tg.send_pre(_cid, emblem)
+            else:
+                app.tg.send(_cid, "Telegram: active")
+        try:
+            greet_flag.touch()  # best effort: never block startup
+        except OSError:
+            pass
+    supervisor.submit(_tg_greet, "tg-greet")
+
+def _run_tui(app, fd: int) -> None:
+    """Set up termios/tty and run the event loop until app.quit. Cleans up in finally."""
     old, dec = termios.tcgetattr(fd), codecs.getincrementaldecoder("utf-8")("replace")
     signal.signal(signal.SIGWINCH, lambda *_: setattr(app, "dirty", True))
     try:
         tty.setraw(fd)
-        # alt screen + bracketed paste + underline cursor (DECSCUSR 2) instead of
-        # the terminal default block; 1000+1006 reports the wheel as SGR mouse
-        # events (otherwise alt-screen "alternate scroll" turns it into arrows,
-        # which walk the prompt history instead of the content)
+        # alt screen + bracketed paste + underline cursor; 1000+1006 reports wheel as SGR mouse events
         os.write(1, b"\x1b[?1049h\x1b[?2004h\x1b[?1000h\x1b[?1006h" + CURSOR_UNDERLINE)
         while not app.quit:
             if select.select([fd], [], [], poll_timeout(app))[0]:
@@ -961,15 +928,11 @@ def main():
                 app.rx = ""
                 app.key("\x1b")
             elif app.busy:
-                # no input and no content change (e.g. a long tool call): animate the
-                # spinner via the header-only redraw (no-op when the frame did not change)
                 app.draw(spin_only=True)
-            if app._cwd_flash and time.time() - app._cwd_flash >= 3.0:  # cwd flash expired: one final full draw
+            if app._cwd_flash and time.time() - app._cwd_flash >= 3.0:
                 app._cwd_flash, app.dirty = 0.0, True
             app.poll_tg()
             if app.dirty:
-                # content changed: full incremental draw (the spinner thread owns the
-                # busy animation)
                 app.draw()
                 app.dirty = False
     finally:
@@ -981,5 +944,19 @@ def main():
         except OSError:
             pass  # dead terminal (EPIPE): nothing to restore anyway
         termios.tcsetattr(fd, termios.TCSADRAIN, old)
+
+def main() -> None:
+    args = sys.argv[1:]
+    if "--colors" in args:  # help only: no terminal, no config, no threads needed
+        colors_help()
+        return
+    if not sys.stdin.isatty():
+        sys.exit("necro: stdin is not a terminal")
+    app, fd = App(), sys.stdin.fileno()
+    start_background(app)  # daemon thread (model probe)
+    _setup_peer(app)
+    _setup_telegram(app)
+    startup_info(app)  # main info (emblem + status lines); /clear shows the same
+    _run_tui(app, fd)
 if __name__ == "__main__":
     main()
