@@ -627,7 +627,7 @@ class App(KeyHandler, TurnMixin, ViewMixin):
         self.db_sync()
         self.scroll, self.busy = 0, True
         self.stop.clear()
-        for cid in self._tg_mirror_chats(chat_id):  # busy notice -> own chat + mirror (if tg active)
+        for cid in self._tg_mirror_chats(chat_id) if self.tg is not None else ():  # busy notice -> own chat + mirror (if tg active)
             self.tg.send(cid, "🕸 busy")
         supervisor.submit(self.turn, "turn", *(() if chat_id is None else (chat_id,)))
     @staticmethod

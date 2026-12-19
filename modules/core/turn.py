@@ -58,12 +58,34 @@ class TurnMixin:
         """Chat ids that receive the final reply: the turn's own chat (if any)
         plus every whitelisted chat when telegram is active - a console turn is
         mirrored to telegram, a telegram turn still answers its own chat once."""
-        chats = [str(chat_id)] if chat_id is not None else []
+        chats = [str(chat_id)] if chat_id is not None and self.tg is not None else []
         if self.tg is not None:  # telegram active: mirror to all whitelisted chats
             for cid in getattr(self, "tg_chats", []):
                 if str(cid) not in chats:
                     chats.append(str(cid))
         return chats
+
+    def _tg_report_new(self, chat_id, idx):
+        """Interim reports: info blocks added since idx -> telegram. The user
+        asked for the full progress, not only the final answer. Returns the new
+        block count (next snapshot). A dead network must not break the turn."""
+        blocks = getattr(self, "blocks", [])
+        if self.tg is None or len(blocks) <= idx:
+            return len(blocks)
+        # peer turn (chat_id=None): no chat context for interim reports - the
+        # reply reaches the caller via the peer API, not via a whitelisted chat
+        if chat_id is None and any(str(b.text or "").startswith(str(getattr(self, "peer_tag", "")))
+                                    for b in blocks[idx:]):
+            return len(blocks)
+        for b in blocks[idx:]:
+            if getattr(b, "kind", None) != "info":
+                continue
+            for cid in self._tg_mirror_chats(chat_id):
+                try:
+                    self.tg.send(cid, b.text)
+                except Exception:
+                    pass  # a failed notice must not break the turn
+        return len(blocks)
 
     def turn(self, chat_id=None, done=None):
         # structured turn trace (traces table in necro.db) - one row per turn
@@ -80,6 +102,7 @@ class TurnMixin:
         guard = StagnationGuard()  # consecutive identical tool calls -> abort the turn
         stop_ticker = threading.Event()
         mirror = self._tg_mirror_chats(chat_id)  # telegram active: busy/typing also go to all chats
+        tg_seen = len(getattr(self, "blocks", []))  # interim reports: only info blocks added FROM THIS turn on
         def ticker():
             while not stop_ticker.wait(4):  # typing indicator expires after ~5s
                 for cid in mirror:
@@ -87,7 +110,7 @@ class TurnMixin:
                         self.tg.typing(cid)
                     except Exception:
                         pass  # cosmetic: a dead network must not kill this thread
-        if mirror:
+        if mirror:  # tg active: typing indicator while we work (tg=None -> mirror empty)
             for cid in mirror:
                 self.tg.typing(cid)  # show "typing…" while we work
             supervisor.submit(ticker, "tg-typing")
@@ -151,6 +174,7 @@ class TurnMixin:
                 self._last_reply = m  # identity for the peer reply lookup (modules/io/api.py)
                 if not calls:
                     self.db_sync()
+                    tg_seen = self._tg_report_new(chat_id, tg_seen)  # interim reports: last sweep before the final answer
                     for cid in self._tg_mirror_chats(chat_id):  # final reply -> own chat + mirror (if tg active)
                         self.tg.send(cid, "✅ done")
                         self.tg.send(cid, text or "(no output)")
@@ -183,6 +207,7 @@ class TurnMixin:
                     p_wall += int((time.monotonic() - tt) * 1000)
                     p_sum += sum(ms for _, _, ms in tool_items[-len(calls):])
                 self.db_sync()
+                tg_seen = self._tg_report_new(chat_id, tg_seen)  # interim reports: info blocks since the last check
                 for cid in self._tg_mirror_chats(chat_id):  # milestone -> own chat + mirror (if tg active)
                     if i % self.cfg.TG_MILESTONE_EVERY == self.cfg.TG_MILESTONE_EVERY - 1:  # progress milestone
                         tg_milestone += 1
