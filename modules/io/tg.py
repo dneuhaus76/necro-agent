@@ -24,7 +24,7 @@ TG_DOWNLOAD_MAX_BYTES = 20 * 1024 * 1024  # hard cap for incoming files; streame
 class TelegramBot:
     """Long-polling Telegram client (pi-telegram-plus-style): incoming text messages
     become agent turns, the final agent reply is sent back. Stdlib only."""
-    def __init__(self, token, fmt="markdown", whitelist=(), rich="auto"):
+    def __init__(self, token: str, fmt: str = "markdown", whitelist: tuple = (), rich: str = "auto") -> None:
         # fmt = 'markdown' (default, MarkdownV2) | 'html' | 'text'
         # whitelist = chat ids that may spend tokens; messages from other chats
         # go to stranger_q instead of the prompt queue. Empty = nobody (deny-all).
@@ -37,7 +37,7 @@ class TelegramBot:
         self._last_msg_at = {}  # chat_id -> monotonic ts of last ACCEPTED msg (rate limit)
         self._last_nag_at = {}  # chat_id -> monotonic ts of last "too fast" notice (nag guard)
         supervisor.submit(self._loop, "tg-poll")
-    def _post(self, path, body, headers, timeout):
+    def _post(self, path: str, body: bytes, headers: dict, timeout: int) -> dict:
         """One HTTPS POST to the Bot API. Telegram resets connections from time
         to time (Errno 104 during TLS handshake): retry once, then raise so the
         caller's own error handling runs."""
@@ -53,11 +53,11 @@ class TelegramBot:
             finally:
                 c.close()
         raise last
-    def _api(self, method, **params):
+    def _api(self, method: str, **params) -> dict:
         """One Bot API call; returns the full response dict (result / error_code)."""
         return self._post(f"/bot{self.token}/{method}", json.dumps(params).encode(),
                           {"Content-Type": "application/json"}, 35)
-    def _loop(self):
+    def _loop(self) -> None:
         offset = 0
         err_count = 0
         while True:
@@ -78,7 +78,7 @@ class TelegramBot:
                 delay = min(3 * (2 ** min(err_count, 5)), 60)  # exponential backoff, cap 60 s
                 import sys; print(f"tg: {type(e).__name__}: {e} (retry in {delay}s)", file=sys.stderr)
                 time.sleep(delay)
-    def _route(self, u):
+    def _route(self, u: dict) -> None:
         """One getUpdates entry -> prompt queue (whitelisted) or stranger queue."""
         msg = u.get("message") or {}
         m = msg.get("text")
@@ -127,11 +127,11 @@ class TelegramBot:
             )
             if (norm := normalize_tg_text(m)):
                 self.q.append((norm, chat_id, sender))  # empty after cleanup: nothing to queue
-    def stranger(self):
+    def stranger(self) -> tuple | None:
         """Pop one (chat_id, sender) from the stranger queue, or None."""
         return self.stranger_q.pop(0) if self.stranger_q else None
     @staticmethod
-    def _mdv2(text):
+    def _mdv2(text: str) -> str:
         # MarkdownV2 reserves \ _ * [ ] ( ) ~ ` > # + - = | { } . !: every reserved
         # char OUTSIDE a code span must be escaped or Telegram rejects the message.
         # Tokenize the agent's markdown into code spans (`...`), bold (**..** / *..*),
@@ -156,7 +156,7 @@ class TelegramBot:
         out.append(esc(text[pos:]))
         return "".join(out)
     @staticmethod
-    def _html(text):
+    def _html(text: str) -> str:
         # convert the agent's markdown to Telegram HTML (the only rich tags are
         # <b> <i> <code> <pre>). Escape & < > first, then map `code` -> <code>,
         # **bold** / *italic* -> <b>/<i>. Unbalanced markers stay literal.
@@ -175,7 +175,7 @@ class TelegramBot:
             pos = m.end()
         out.append(esc(text[pos:]))
         return "".join(out)
-    def send(self, chat_id, text):
+    def send(self, chat_id: int, text: str) -> None:
         # auto-routing: markdown table -> sendRichMessage (real table,
         # Bot API 10.1, cfg 'telegram_rich' = off disables it); very long text
         # -> .md document (1:1 formatting). Plain flow stays as before.
@@ -186,7 +186,7 @@ class TelegramBot:
             self.send_md(chat_id, text)
             return
         self._send_plain(chat_id, text)
-    def _send_plain(self, chat_id, text):
+    def _send_plain(self, chat_id: int, text: str) -> None:
         for i in range(0, len(text), 4000):  # Telegram hard limit is 4096 chars
             chunk = text[i:i + 4000]
             # format per cfg 'telegram_format' (markdown -> MarkdownV2,
@@ -202,7 +202,7 @@ class TelegramBot:
                               parse_mode="MarkdownV2").get("result")
             if r is None and self.fmt != "text":
                 self._api("sendMessage", chat_id=chat_id, text=chunk)
-    def send_pre(self, chat_id, text):
+    def send_pre(self, chat_id: int, text: str) -> None:
         # preformatted (e.g. the emblem): <pre> block = true monospace, layout
         # intact, and only & < > need escaping (no markdown reserved chars)
         esc = lambda s: s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
@@ -212,9 +212,9 @@ class TelegramBot:
                           parse_mode="HTML").get("result")
             if r is None:  # parser rejected it: fall back to plain text
                 self._api("sendMessage", chat_id=chat_id, text=chunk)
-    def typing(self, chat_id):
+    def typing(self, chat_id: int) -> None:
         self._api("sendChatAction", chat_id=chat_id, action="typing")
-    def set_my_commands(self, commands):
+    def set_my_commands(self, commands: list[tuple[str, str]]) -> bool:
         """Push the bot's command menu to Telegram (setMyCommands). `commands` is a
         list of (name, description) tuples; Telegram shows them in the client's
         '/' menu. Returns True on success.
@@ -229,7 +229,7 @@ class TelegramBot:
             rows.append({"command": name, "description": (desc or name)[:TG_DESC_MAX]})
         r = self._api("setMyCommands", commands=rows)
         return bool(r.get("ok"))
-    def clear_my_commands(self):
+    def clear_my_commands(self) -> bool:
         """Remove all bot commands from the Telegram client menu (empty list)."""
         r = self._api("setMyCommands", commands=[])
         return bool(r.get("ok"))
@@ -238,7 +238,7 @@ class TelegramBot:
     # an Array of RichText, or a typed object {'type': bold|italic|code|..., 'text': ...}.
     # The type 'text' is REJECTED ("Unsupported rich text type").
     @staticmethod
-    def _rich_text(text):
+    def _rich_text(text: str) -> list:
         """Inline markdown -> RichText (array of typed runs). `code` -> code,
         **bold** -> bold, *italic* -> italic; plain runs stay plain strings.
         Unbalanced markers stay literal."""
@@ -258,14 +258,14 @@ class TelegramBot:
             out.append(text[pos:])
         return out
     @staticmethod
-    def _has_table(md):
+    def _has_table(md: str) -> bool:
         """True when the text contains a markdown table (pipe line + separator line)."""
         lines = md.splitlines()
         for i in range(len(lines) - 1):
             if "|" in lines[i] and re.match(r"^\s*\|?[\s:|-]+\|[\s:|-]*$", lines[i + 1]) and "-" in lines[i + 1]:
                 return True
         return False
-    def md_to_rich(self, md_text):
+    def md_to_rich(self, md_text: str) -> list[dict]:
         """Small markdown -> RichBlock parser (stdlib, re). Tables (consecutive
         |...| lines + |---| separator) become bordered+striped table blocks
         (first row = header); #/## -> heading (size 1/2); -/* lists -> list
@@ -318,14 +318,14 @@ class TelegramBot:
             blocks.append({"type": "paragraph", "text": self._rich_text("\n".join(para))})
         return blocks
     @staticmethod
-    def _rich_flat(rt):
+    def _rich_flat(rt: str | list | dict) -> str:
         """RichText -> plain string (for the send_rich fallback)."""
         if isinstance(rt, str):
             return rt
         if isinstance(rt, list):
             return "".join(TelegramBot._rich_flat(x) for x in rt)
         return TelegramBot._rich_flat(rt.get("text", "")) if isinstance(rt, dict) else ""
-    def send_rich(self, chat_id, blocks):
+    def send_rich(self, chat_id: int, blocks: list[dict]) -> dict:
         """sendRichMessage (Bot API 10.1): real tables/headings/lists inline.
         Fallback: on error_code (e.g. old client API version) -> plain text via
         _send_plain(), so no message is lost."""
@@ -345,7 +345,7 @@ class TelegramBot:
             # and send() would re-detect the table -> infinite fallback loop
             self._send_plain(chat_id, "\n".join(flat))
         return r
-    def send_file(self, chat_id, path, caption=""):
+    def send_file(self, chat_id: int, path: str, caption: str = "") -> dict:
         """sendDocument: the file as a chat document (1:1 formatting for long
         or exact content). multipart/form-data via stdlib; content type from
         mimetypes (generic: any file type works)."""
@@ -365,7 +365,7 @@ class TelegramBot:
                         data, f"\r\n--{boundary}--\r\n".encode()])
         return self._post(f"/bot{self.token}/sendDocument", body,
                           {"Content-Type": f"multipart/form-data; boundary={boundary}"}, 60)
-    def send_md(self, chat_id, text):
+    def send_md(self, chat_id: int, text: str) -> dict:
         """Markdown text as a .md document (exact 1:1 formatting)."""
         fd, tmp = tempfile.mkstemp(suffix=".md", prefix="necro-tg-")
         try:
@@ -376,12 +376,12 @@ class TelegramBot:
             return self.send_file(chat_id, tmp)
         finally:
             os.unlink(tmp)  # always drop the temp file after send
-    def _inbox_dir(self):
+    def _inbox_dir(self) -> str:
         """Per-instance inbox subdir (0o700): local users cannot plant files here."""
         d = os.path.join(TG_INBOX, hashlib.sha256(self.token.encode()).hexdigest()[:8])
         os.makedirs(d, mode=0o700, exist_ok=True)
         return d
-    def download(self, file_id, name="file"):
+    def download(self, file_id: str, name: str = "file") -> str | None:
         """getFile + fetch to TG_INBOX; returns the local path, None on failure.
         The filename is untrusted input: basename only, no path components."""
         try:
@@ -434,5 +434,5 @@ class TelegramBot:
             return dest
         except Exception:
             return None  # network hiccup / >20 MB file: drop, do not crash the poll loop
-    def next(self):
+    def next(self) -> tuple | None:
         return self.q.pop(0) if self.q else None

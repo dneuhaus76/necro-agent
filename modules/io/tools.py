@@ -17,6 +17,7 @@ import subprocess
 import threading
 import time
 from pathlib import Path
+from typing import Callable
 
 from modules.core.filelock import file_lock
 from modules.ui.render import diff_view
@@ -30,7 +31,7 @@ EDIT_MAX_BYTES = 8 * 1024 * 1024  # edit_file size cap: read_text loads the whol
                                   # fail with a clear error instead of spiking memory
 GREP_MAX_COUNT = 100  # max matches per file for the grep tool (SSOT: run_grep, tool description)
 GREP_TIMEOUT = 30  # s, wall-time cap of the grep tool (was a hard-coded 30 in subprocess.run)
-def cap_text(o, cap=TOOL_OUT_CAP):
+def cap_text(o: str, cap: int = TOOL_OUT_CAP) -> str:
     """Cut tool output to cap chars: keep head AND tail (SSOT for bash + grep).
     Errors and results usually sit at the end - a head-only cut hides them and
     costs another round trip. The marker names the omitted size."""
@@ -38,7 +39,7 @@ def cap_text(o, cap=TOOL_OUT_CAP):
         return o
     half = cap // 2
     return o[:half] + f"\n…[{len(o) - cap} chars omitted]\n" + o[-half:]
-def run_bash(command, stop, on_line=None, timeout=BASH_TIMEOUT):
+def run_bash(command: str, stop: threading.Event, on_line: Callable | None = None, timeout: int = BASH_TIMEOUT) -> tuple[str, int, bool, bool]:
     """Run a shell command, streaming output lines via on_line (live display).
     the join runs in short slices so a stop flag kills a long-running command
     right away instead of blocking until the timeout. Returns
@@ -101,11 +102,11 @@ def run_bash(command, stop, on_line=None, timeout=BASH_TIMEOUT):
         pt.join(0.5)  # bounded: a stray that ignores the kill must not block the turn
     p.wait()
     return "".join(out_lines), p.returncode, timed_out, stop.is_set()
-def stop_hit(stop):
+def stop_hit(stop: threading.Event | None) -> bool:
     """Was an abort requested? stop is optional (None = no abort channel)."""
     return stop is not None and stop.is_set()
 
-def wait_slices(p, stop, timeout):
+def wait_slices(p: subprocess.Popen, stop: threading.Event | None, timeout: int) -> str:
     """Wait for p while polling stop in short slices (the run_bash pattern), so an
     abort returns at once instead of blocking until the wall-time cap. Returns
     'done' | 'timeout' | 'aborted'; the caller kills the process group."""
@@ -118,7 +119,7 @@ def wait_slices(p, stop, timeout):
         time.sleep(0.02)
     return "done"
 
-def kill_group(p):
+def kill_group(p: subprocess.Popen) -> None:
     """Kill the child's whole process group (start_new_session=True) - a shell
     wrapper would otherwise survive its children and keep the pipe open."""
     try:
@@ -129,7 +130,7 @@ def kill_group(p):
         except OSError:
             pass  # already dead
 
-def run_grep(pattern, path=".", stop=None, ignore_case=False, context=0):
+def run_grep(pattern: str, path: str = ".", stop: threading.Event | None = None, ignore_case: bool = False, context: int = 0) -> str:
     """rg (fallback grep -rnE), 30 s timeout, TOOL_OUT_CAP cap. The wait polls stop
     in short slices (wait_slices), so an abort does not hang until GREP_TIMEOUT.
     ignore_case/context are optional model args: -i and -C N."""
@@ -167,7 +168,7 @@ def run_grep(pattern, path=".", stop=None, ignore_case=False, context=0):
         return f"{o}\n[timeout after {GREP_TIMEOUT} s]".strip() if o else f"[timeout after {GREP_TIMEOUT} s]"
     return o or f"no matches (exit {p.returncode})"
 _RANGE = re.compile(r"^(.*):(\d+)(?:-(\d+))?$")
-def read_file(path, offset=None, limit=0, stop=None):
+def read_file(path: str, offset: int | None = None, limit: int = 0, stop: threading.Event | None = None) -> str:
     """Read a file with 1-based offset/limit; CONTENT_CAP chars with a continuation
     marker. Both paths read BOUNDED: only the requested lines (plus one probe line)
     are touched, so a 2 GB log file or a venv cannot exhaust memory. The model
@@ -244,7 +245,7 @@ def read_file(path, offset=None, limit=0, stop=None):
     return head + "\n" + body
 
 
-def atomic_write(p, text, mode=None):
+def atomic_write(p: Path, text: str, mode: int | None = None) -> None:
     """Write via a temp file + rename: a crash mid-write cannot corrupt the target.
 
     The tmp name is unique per thread (pid + thread id) - a leftover .tmp of a
@@ -266,7 +267,7 @@ def atomic_write(p, text, mode=None):
         except OSError:
             pass
         raise
-def write_file(path, content, stop=None, append=False, lock=True):
+def write_file(path: str, content: str, stop: threading.Event | None = None, append: bool = False, lock: bool = True) -> str:
     if stop_hit(stop):
         return "[aborted]"
     p = Path(path).expanduser()
@@ -287,7 +288,7 @@ def write_file(path, content, stop=None, append=False, lock=True):
         else:
             atomic_write(p, content)
     return "ok"
-def edit_file(path, old, new, replace_all=False, lock=True):
+def edit_file(path: str, old: str, new: str, replace_all: bool = False, lock: bool = True) -> str:
     """Replace one unique occurrence (default) or every occurrence of old with new."""
     if not old:
         return "error: old text must not be empty"
@@ -329,7 +330,7 @@ LOOK_MAX_BYTES = 8 * 1024 * 1024  # hard cap, checked BEFORE the read (no 200 MB
 _MAGIC = ((b"\xff\xd8\xff", "image/jpeg", "jpeg"),
           (b"\x89PNG\r\n\x1a\n", "image/png", "png"),
           (b"GIF8", "image/gif", "gif"))  # GIF87a and GIF89a share the 'GIF8' prefix
-def _image_kind(head):
+def _image_kind(head: bytes) -> tuple[str | None, str | None]:
     """(mime, short type) from the first bytes, or (None, None) when unsupported.
     WebP carries 'RIFF' at 0 and 'WEBP' at 8 - checked separately because the
     4-byte prefix alone is not unique."""
@@ -339,7 +340,7 @@ def _image_kind(head):
     if len(head) >= 12 and head[:4] == b"RIFF" and head[8:12] == b"WEBP":
         return "image/webp", "webp"
     return None, None
-def run_look(path):
+def run_look(path: str) -> tuple[str, str | None, str | None]:
     """Read an image file and return (text_line, base64, mime).
     The text line is what the model and the UI see; the base64 is handed to the
     caller for the one-shot image part. On any problem: (error string, None, None),
