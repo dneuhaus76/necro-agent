@@ -77,6 +77,7 @@ Config file search order (first file wins): `NECRO_CFG` (exact path) > `./necro.
 | `max_output_tokens` | int | `0` | Output token cap when reasoning is off (0 = off) |
 | `step_timeout_s` | int | `300` | Socket timeout per model request (s) |
 | `turn_timeout_s` | int | `3600` | Turn timeout (s; 0 = off) |
+| `filelock` | bool | `true` | flock on write_file/edit_file (inter- and intra-process serialization). `false` = off: concurrent writes to the same file can race (lost update) |
 | `telegram_chats` | str | – | Chat-ID whitelist (comma-separated; empty = nobody, deny-all) |
 | `telegram_token` | str | – | Bot token |
 | `telegram_format` | str | `markdown` | TG format: `text` \| `html` \| `markdown` |

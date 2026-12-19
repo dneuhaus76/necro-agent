@@ -7,6 +7,7 @@ whitelist - the agent is designed to have filesystem access within its working
 environment. The user accepts this risk when they start NECRO. Path traversal
 (../../etc/passwd) is possible; containment is the user's responsibility
 (run in a container, restrict the mount)."""
+import contextlib
 import os
 import re
 import shutil
@@ -265,7 +266,7 @@ def atomic_write(p, text, mode=None):
         except OSError:
             pass
         raise
-def write_file(path, content, stop=None, append=False):
+def write_file(path, content, stop=None, append=False, lock=True):
     if stop_hit(stop):
         return "[aborted]"
     p = Path(path).expanduser()
@@ -275,7 +276,8 @@ def write_file(path, content, stop=None, append=False):
             return f"error: {cur} is a file (not a directory)"
         cur = cur.parent
     p.parent.mkdir(parents=True, exist_ok=True)
-    with file_lock(p):  # flock serializes inter- AND intra-process; one lock layer
+    ctx = file_lock(p) if lock else contextlib.nullcontext()  # cfg 'filelock' = off: no flock
+    with ctx:  # flock serializes inter- AND intra-process; one lock layer
         if append and p.exists():
             try:  # append mode keeps the existing bytes: read + new content in one write
                 s = p.read_text(errors="replace")
@@ -285,14 +287,15 @@ def write_file(path, content, stop=None, append=False):
         else:
             atomic_write(p, content)
     return "ok"
-def edit_file(path, old, new, replace_all=False):
+def edit_file(path, old, new, replace_all=False, lock=True):
     """Replace one unique occurrence (default) or every occurrence of old with new."""
     if not old:
         return "error: old text must not be empty"
     p = Path(path).expanduser()
     if p.is_dir():
         return f"error: {p} is a directory"
-    with file_lock(p):  # flock serializes inter- AND intra-process; read+count+write as one critical section
+    ctx = file_lock(p) if lock else contextlib.nullcontext()  # cfg 'filelock' = off: no flock
+    with ctx:  # flock serializes inter- AND intra-process; read+count+write as one critical section
         try:
             size = p.stat().st_size  # inside the lock: no race between check and read
         except OSError:

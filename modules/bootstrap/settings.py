@@ -19,6 +19,7 @@ DEFAULT_PEER_TURN_TIMEOUT_S = 600
 DEFAULT_PEER_MAX_HOPS = 1
 DEFAULT_STEP_TIMEOUT_S = 300
 DEFAULT_MAX_OUTPUT_TOKENS = 0
+DEFAULT_FILELOCK = True  # flock on write_file/edit_file: true = on (safe default), false = off
 
 
 @dataclass
@@ -40,6 +41,7 @@ class Settings:
     remote: bool = False
     peer_api: bool = False
     max_output_tokens: int = DEFAULT_MAX_OUTPUT_TOKENS
+    filelock: bool = DEFAULT_FILELOCK
 
 
 def build_settings(script_dir) -> Settings:
@@ -73,6 +75,7 @@ def build_settings(script_dir) -> Settings:
 
     s.remote = flag_setting("NECRO_REMOTE", "remote", False, cfg)
     s.peer_api = flag_setting("NECRO_PEER_API", "peer_api", False, cfg)
+    s.filelock = flag_setting("NECRO_FILELOCK", "filelock", DEFAULT_FILELOCK, cfg)
     s.max_output_tokens = int_setting("NECRO_MAX_OUTPUT_TOKENS", "max_output_tokens", DEFAULT_MAX_OUTPUT_TOKENS, cfg)
 
     # peer_api alone enables the peer tool; remote stays the master switch

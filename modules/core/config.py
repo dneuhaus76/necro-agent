@@ -23,6 +23,7 @@ KNOWN = {
     "turn_timeout_s": int,      # wall-clock timeout per turn (seconds)
     "step_timeout_s": int,      # socket timeout per model request (seconds)
     "max_output_tokens": int,   # output-token cap when reasoning is off (0 = off)
+    "filelock": bool,           # flock on write_file/edit_file (false = off; default true)
     # context window
     "ctx_fallback": int,    # window in tokens when the server reports none
     "ctx_models": dict,     # per-model window cap {model: tokens}

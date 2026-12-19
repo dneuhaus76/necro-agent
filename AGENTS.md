@@ -23,3 +23,4 @@ Bump versions ONLY via `python3 scripts/release.py [--dry-run]`. Never edit VERS
 ## Global Rules
 - Language rule: never write the eszett character - use "ss". No CJK characters in DE/EN texts. Write all code, docstrings, comments, and strings in English.
 - Do not read `_arch/`.
+- peers do never read './test/'.

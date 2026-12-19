@@ -14,6 +14,7 @@
   "turn_timeout_s": 14400,
   "step_timeout_s": 900,
   "max_output_tokens": 8192,
+  "_doc_filelock": "flock on write_file/edit_file (true = on, false = off). Off only when no other instance writes the same files: concurrent writes can race (lost update).",
   "ctx_models": {
     "_note": "Context cap per model (tokens). On a weak server the limiter is prefill time, not the window: 40k tokens at 100 tok/s = 7 minutes per step. The cap wins over the server value (--ctx-size) but never goes above it. Key = model name or a prefix; '-', '.', '_' and case are ignored. '*' = default for all models. The status line shows '(cap <key>)'.",
     "Qwen3.8-27B-Swift": 72000

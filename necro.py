@@ -102,6 +102,8 @@ REMOTE = _SETTINGS.remote
 PEER_API = _SETTINGS.peer_api
 # "think less" per request - when reasoning is OFF, cap the output tokens. 0 = off.
 MAX_OUTPUT_TOKENS = _SETTINGS.max_output_tokens
+# flock on write_file/edit_file (cfg 'filelock', env NECRO_FILELOCK); false = off
+FILELOCK = _SETTINGS.filelock
 # Telegram command vocabulary (one module: list, /help text, typo check)
 from modules.ui.telegram_dispatch import (
     TG_COMMAND_SPECS,
@@ -369,7 +371,8 @@ class App(KeyHandler, TurnMixin, ViewMixin):
         self.agent = agent_mod.Agent(self, BASE_URL, STEP_TIMEOUT_S, TOOLS, auth=CFG.get("auth"),
                                      max_output_tokens=MAX_OUTPUT_TOKENS,
                                      provider=PROVIDER_NAME,
-                                     peer_max_hops=PEER_MAX_HOPS)  # agent loop (pure logic)
+                                     peer_max_hops=PEER_MAX_HOPS,
+                                     filelock=FILELOCK)  # agent loop (pure logic)
     # ---- db
     def _note_cwd(self):
         """Detect a working-dir change (e.g. via a bash tool call) and flash the status line."""

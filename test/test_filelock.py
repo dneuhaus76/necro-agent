@@ -150,6 +150,16 @@ def test_tools_use_lock_file(tmp_path):
     assert (tmp_path / "f.txt.lock").stat().st_size == 0  # stays empty, no cleanup race
 
 
+def test_filelock_off_writes_without_lock(tmp_path):
+    """cfg 'filelock' = false: write_file/edit_file must still write correctly,
+    but must not create the lock file (no flock layer)."""
+    p = tmp_path / "f.txt"
+    assert tools.write_file(str(p), "a\n", lock=False) == "ok"
+    tools.edit_file(str(p), "a", "b", lock=False)  # returns a diff view, not "ok"
+    assert p.read_text() == "b\n"
+    assert not (tmp_path / "f.txt.lock").exists()
+
+
 def test_bind_mount_lock():
     """flock must span the bind mounts: a file created via /tmp/necro is the
     SAME inode via /workspace/necro (verified 2026-07-09: same st_dev).

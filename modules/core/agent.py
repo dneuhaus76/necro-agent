@@ -36,7 +36,8 @@ from modules.io import tools
 
 class Agent:
     def __init__(self, app, base, step_timeout, tools_list,
-                 auth=None, max_output_tokens=0, provider=None, peer_max_hops=1):
+                 auth=None, max_output_tokens=0, provider=None, peer_max_hops=1,
+                 filelock=True):
         self.app = app  # App: shared state (messages/model/ctx/stop/conns) + UI hooks
         self.base = base
         self.provider = provider  # cfg 'provider' for the main endpoint (None = hostname decides)
@@ -55,6 +56,7 @@ class Agent:
         # call is still running, so a lead that re-emits a finished task would redo it.
         self._peer_recent = {}  # type: dict[tuple[str, str], float]
         self.peer_max_hops = peer_max_hops  # dispatch guard: peer_turn_tools() hides the tool, this refuses it
+        self.filelock = filelock  # cfg 'filelock': false skips the flock in write_file/edit_file
         # look tool: images waiting for the next request. A list, not a single
         # slot - two parallel look calls in one step must not drop one image.
         self._pending_images = []
@@ -437,10 +439,12 @@ class Agent:
         return tools.read_file(a["path"], a.get("offset"), a.get("limit"), self.app.stop)
 
     def _tool_write(self, a, blk):
-        return tools.write_file(a["path"], a["content"], self.app.stop, append=bool(a.get("append")))
+        return tools.write_file(a["path"], a["content"], self.app.stop, append=bool(a.get("append")),
+                                lock=self.filelock)
 
     def _tool_edit(self, a, blk):
-        return tools.edit_file(a["path"], a.get("old"), a.get("new"), replace_all=bool(a.get("replace_all")))
+        return tools.edit_file(a["path"], a.get("old"), a.get("new"), replace_all=bool(a.get("replace_all")),
+                               lock=self.filelock)
 
     # Tool-call routing lives in core.tool_dispatch; Agent keeps thin delegators
     # so callers (turn.py, sub-agent loop, tests) keep the same public surface.
