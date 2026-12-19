@@ -419,15 +419,15 @@ class TelegramBot:
                                     raise ValueError(f"file exceeds {TG_DOWNLOAD_MAX_BYTES} bytes")
                                 f.write(chunk)
                                 remaining -= len(chunk)
-                    except Exception:  # any stream error: drop the partial file, fail soft
+                    except (OSError, ValueError):  # network drop or size exceeded: drop partial file
                         try:
                             os.unlink(dest)
                         except OSError:
                             pass
                         return None
-            except Exception:
+            except OSError:  # urlopen / os.open failure: no partial download left in TG_INBOX
                 try:
-                    os.unlink(dest)  # no partial download left in TG_INBOX
+                    os.unlink(dest)
                 except OSError:
                     pass
                 return None

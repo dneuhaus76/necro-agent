@@ -120,9 +120,11 @@ def local_ip():
     if _LOCAL_IP is None:
         try:
             s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-            s.connect(("8.8.8.8", 80))
-            _LOCAL_IP = s.getsockname()[0]
-            s.close()
+            try:
+                s.connect(("8.8.8.8", 80))
+                _LOCAL_IP = s.getsockname()[0]
+            finally:
+                s.close()
         except OSError:
             return "127.0.0.1"  # not cached: a transient failure must not stick
     return _LOCAL_IP
