@@ -82,8 +82,26 @@ jobs:
             git tag "$TAG" && git push origin "$TAG"
           fi
 
-  notify:
+  # Pages deploy lives here, not as a separate branch-source workflow:
+  # the site must only update when this workflow runs (VERSION push or
+  # manual dispatch), never on every push to main.
+  pages:
     needs: [build]
+    if: success()
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write      # deploy to GitHub Pages
+      id-token: write   # OIDC auth for the pages action
+    environment:
+      name: github-pages
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+      - name: Deploy to GitHub Pages
+        uses: actions/deploy-pages@v4
+
+  notify:
+    needs: [build, pages]
     if: always()
     runs-on: ubuntu-latest
     steps:
