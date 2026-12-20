@@ -43,8 +43,15 @@ and returns the final answer. No API wrappers, no prompt-engineering glue, no
 
 - **Identical prerequisites** — the peer runs the same harness with the same tools, so
   it understands the environment without any translation layer.
-- **Least privilege** — the untrusted container never sees your secrets. It gets a
-  task description and a shared folder. That is it.
+- **Least privilege by construction** — the untrusted container never sees your
+  secrets. Bind-mount only the shared project folder. Do **not** mount a persistent
+  userhome: no SSH keys, no important environment variables, no production
+  credentials. The container gets a task description and one mount. That is it.
+- **Lead in control, lead stays lean** — the trusted NECRO stays in the lead: it
+  decides which task goes to which peer and collects the final answer. All
+  exploration, all tool output, all 200 messages happen in the peer's own context.
+  The lead's context stays lean — so it has much more headroom for planning and
+  review than a single agent that has to do everything itself.
 - **Parallel by design** — multiple peers can work on the same project simultaneously,
   each on its own model, in its own terminal.
 - **Multi-hop chains** — a peer turn may call another peer (set `peer_max_hops` ≥ 2),
@@ -71,9 +78,9 @@ no endpoints, no auth setup.
 peering. If your model is strong and performant enough, you can run several sessions
 against the **same** inference server and peer between them. Useful when you want
 parallel workstreams on the same codebase (e.g. one session refactors module A while
-another writes tests for module B), or when you want a "fresh context" sibling that
-has not seen the 200 messages of your current session. The model does the heavy
-lifting; the harness keeps the contexts isolated.
+another writes tests for module B), or when you want a fresh-context sibling for the
+lead/lean pattern above — a sibling that has not seen the 200 messages of your current
+session. The model does the heavy lifting; the harness keeps the contexts isolated.
 
 > **Multiple sessions on one client:** copy NECRO into its own folder per planned
 > session. Each copy then has its own session DB and does not mix history with the
@@ -216,10 +223,10 @@ Explanation in
 
 ## Features
 
+- **Peering — the killer feature** (see above): NECRO instances find each other automatically and delegate turns to each other — a fleet of containers works on the same project in parallel, each on its own model
 - **Tiny harness** — one main script plus a few modules, Python 3 standard library only, no dependencies to install
 - **Automatic context size** — NECRO queries the inference server for the model's current context window at startup; no manual `ctx_window` needed
 - **Telegram bot** — drive a session from your phone; chat-ID whitelist keeps strangers out
-- **Peering** — NECRO instances talk to each other: a fleet of containers can work on the same project in parallel
 - **Safety breaks for unattended runs** — per-turn wall-clock timeout and per-session turn cap
 - **SQLite session DB** with `recall` — keyword search over past sessions (last 7 days)
 

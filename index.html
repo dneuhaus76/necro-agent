@@ -43,8 +43,10 @@
 
   /* GIF */
   .demo { text-align: center; padding: 8px 0 56px; }
-  .demo img {
-    max-width: 100%; border: 1px solid var(--border);
+  .demo-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+  @media (max-width: 700px) { .demo-grid { grid-template-columns: 1fr; } }
+  .demo-grid img {
+    width: 100%; border: 1px solid var(--border);
     border-radius: 10px; box-shadow: 0 8px 40px rgba(0,0,0,0.5);
   }
   .demo .caption { color: var(--muted); font-size: 0.9rem; margin-top: 12px; }
@@ -88,7 +90,7 @@
 <section class="hero">
   <div class="wrap">
     <h1>NECRO<span>MANCER</span></h1>
-    <p class="tagline">A coding agent harness for the terminal. Run two agents — <strong>they find each other and work as a team.</strong></p>
+    <p class="tagline">The coding agent harness that peers. Run two agents — <strong>they find each other and work as a team.</strong></p>
     <div class="badges">
       <a href="https://github.com/dneuhaus76/necro-agent"><img src="https://img.shields.io/badge/License-GPL--3.0-blue.svg" alt="License: GPL-3.0"></a>
       <a href="https://www.python.org/"><img src="https://img.shields.io/badge/Python-3.8%2B-green.svg" alt="Python 3.8+"></a>
@@ -103,8 +105,11 @@
 
 <section class="demo">
   <div class="wrap">
-    <img src="https://raw.githubusercontent.com/dneuhaus76/necro-agent/main/_assets/telegram-vpn-mobile-necro.gif" alt="Telegram command drives trusted NECRO, which delegates to a peer in an untrusted container">
-    <p class="caption">Telegram → trusted NECRO → peer in an untrusted container. One tool call, no API glue.</p>
+    <div class="demo-grid">
+      <img src="https://raw.githubusercontent.com/dneuhaus76/necro-agent/main/_assets/necro-console_dd863ce67d04.gif" alt="NECRO hands a task to a peer — the giving side in the terminal">
+      <img src="https://raw.githubusercontent.com/dneuhaus76/necro-agent/main/_assets/necro-console_c9c9ea8e023a.gif" alt="The peer runs a full agent turn on its own model and returns the result">
+    </div>
+    <p class="caption">Peering in action: left — a trusted NECRO hands the task to a sibling; right — the peer runs a full agent turn on its own model and returns the result. One tool call, no API glue.</p>
   </div>
 </section>
 
