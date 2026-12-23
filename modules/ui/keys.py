@@ -42,6 +42,17 @@ class KeyHandler:
                 self.dirty = True
                 return
             self.branch_menu = None
+        # /model picker open: Enter switches, Esc closes; any other key closes the
+        # menu and is handled normally (typing must not be eaten)
+        if getattr(self, "model_menu", None):
+            if c in "\r\n":
+                self.model_confirm()
+                return
+            if c == "\x1b":
+                self.model_menu = None
+                self.dirty = True
+                return
+            self.model_menu = None
         b, cur = self.buf, self.cur
         if c in "\r\n":
             if self._menu_confirm():  # dropdown open: Enter picks the entry, no submit
@@ -228,6 +239,9 @@ class KeyHandler:
         if f == "A":
             if self.menu and len(self.menu) > 1:  # dropdown open: up/down pick the entry
                 self.menu_sel = max(0, self.menu_sel - 1)
+            elif getattr(self, "model_menu", None):  # /model picker open: arrows select
+                self.model_sel = max(0, self.model_sel - 1)
+                self.dirty = True
             elif getattr(self, "branch_menu", None):  # /tree menu open: arrows select
                 self.branch_sel = max(0, self.branch_sel - 1)
                 self.dirty = True
@@ -236,6 +250,9 @@ class KeyHandler:
         elif f == "B":
             if self.menu and len(self.menu) > 1:
                 self.menu_sel = min(len(self.menu) - 1, self.menu_sel + 1)
+            elif getattr(self, "model_menu", None):  # /model picker open: arrows select
+                self.model_sel = min(len(self.model_menu) - 1, self.model_sel + 1)
+                self.dirty = True
             elif getattr(self, "branch_menu", None):
                 self.branch_sel = min(len(self.branch_menu) - 1, self.branch_sel + 1)
                 self.dirty = True

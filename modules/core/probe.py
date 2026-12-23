@@ -323,6 +323,24 @@ def _models_info(base, model, ctx_fallback, token):
     return info
 
 
+def list_models(base, token=None, timeout=3):
+    """Model ids from the OpenAI-compatible GET /models, sorted. [] when the
+    endpoint is missing or fails (Google/BigMoe have no /models) - the caller
+    falls back to manual entry. Read-only: a dead server must not break the picker."""
+    try:
+        c, u, _ = _conn(base, timeout, token)
+        try:
+            c.request("GET", u.path.rstrip("/") + "/models", headers=_hdrs(token))
+            r = c.getresponse()
+            data = json.loads(r.read()) if r.status == 200 else {}
+        finally:
+            c.close()
+    except (OSError, http.client.HTTPException, ValueError):
+        return []
+    ids = [m["id"] for m in (data.get("data") or []) if isinstance(m, dict) and m.get("id")]
+    return sorted(ids)
+
+
 def has_details(info, ctx_fallback):
     """Did /models publish real details, or only the fallback context?"""
     return bool(info) and (bool(info["arch"]) or info["ctx"] != ctx_fallback)

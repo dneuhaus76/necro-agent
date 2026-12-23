@@ -107,7 +107,8 @@ HELP_TUI = (
     "  TAB complete (/commands, files) · Enter/TAB pick menu entry · @ pick a skill · Esc abort / close menu · ^c clear (idle) / abort (busy)\n"
     "Commands:\n"
     "  /help            - this reference\n"
-    "  /model [name]    - model details / switch model\n"
+    "  /model [name]    - pick a model (arrows+Enter) / switch by name\n"
+    "  /modelinfo       - show model details (ctx, layers, threads …)\n"
     "  /compact         - shrink the context (summarise the old part)\n"
     "  /tree [n]      - go back in the history (menu: Enter branch, d delete line)\n"
     "  /status          - context/token usage (real or labelled estimate)\n"
@@ -120,7 +121,7 @@ HELP_TUI = (
 )
 # SSOT for TAB completion: the slash commands the TUI accepts. Keep in sync with
 # _is_turn_text/submit dispatch below; keys.py reads this list, not its own copy.
-SLASH_CMDS = ("/help", "/status", "/quit", "/clear", "/new", "/model", "/cd",
+SLASH_CMDS = ("/help", "/status", "/quit", "/clear", "/new", "/model", "/modelinfo", "/cd",
               "/tree", "/compact",
               "/tg_menu_update", "/tg_menu_remove")
 # RULES/skills_hint: see modules/ui/subagent.py - both feed the main prompt.
@@ -321,6 +322,7 @@ class App(KeyHandler, TurnMixin, ViewMixin):
         self._tab_cycle = None  # active cycle list (survives the inserted exact match)
         self.menu, self.menu_sel = None, 0  # horizontal popup menu (TAB candidates)
         self.branch_menu, self.branch_sel = None, 0  # /tree list menu: [(idx, label)] + selection
+        self.model_menu, self.model_sel = None, 0  # /model picker: [model ids] + selection
         self._skills = skill_index()  # '@' menu candidates + '@name' expansion paths (static per install)
         self.history, self._hist_i = [], 0  # ↑/↓ prompt history; _hist_i = position (len = present)
         self._queued, self._queued_text, self._queued_block = False, "", None  # queued prompt state
@@ -602,6 +604,27 @@ class App(KeyHandler, TurnMixin, ViewMixin):
                         f"peer discovery not updated: {type(e).__name__}: {e}")
         return f"model: {arg} (probe laeuft …)"
 
+    def open_model_menu(self):
+        """/model (no arg): list the server's models as a selectable picker
+        (arrows select, Enter switches, Esc closes). An empty list - a provider
+        without /models (Google, BigMoe) or a dead server - falls back to the
+        details view, so the command never gets worse than before."""
+        ids = probe.list_models(BASE_URL, inference.token_for(BASE_URL, CFG.get("auth")))
+        if not ids:
+            self.add("info", self.model_info_text())
+            return
+        self.model_menu = ids
+        self.model_sel = min(max(ids.index(self.model), 0), len(ids) - 1)  # start on the live model
+        self.dirty = True
+
+    def model_confirm(self):
+        """Enter while the /model picker is open: switch to the selected model."""
+        if not self.model_menu:
+            return
+        name = self.model_menu[self.model_sel]
+        self.model_menu = None
+        self.add("info", self.model_command(name))
+
     def _start_turn(self, display, content, chat_id=None):
         """Common turn start: user block + context append + background turn thread.
         display may differ from content (Telegram shows the [telegram:sender] prefix)."""
@@ -623,7 +646,7 @@ class App(KeyHandler, TurnMixin, ViewMixin):
         '/modelFoo' falls through to _start_turn there, so this must NOT match
         it either (a turn that is misclassified here skips the 5 s wait-ast)."""
         if t in ("/help", "/quit", "/clear", "/new", "/status", "/compact",
-                 "/tg_menu_update", "/tg_menu_remove", "/tree") \
+                 "/tg_menu_update", "/tg_menu_remove", "/tree", "/modelinfo") \
                 or t == "/model" or t.startswith("/model ") \
                 or t.startswith("/cd ") or t.startswith("/tree "):
             return False
@@ -660,7 +683,11 @@ class App(KeyHandler, TurnMixin, ViewMixin):
                 self._branch_pick(arg)
             else:
                 self.open_branch_menu()
-        elif t == "/model" or t.startswith("/model "):  # /model = details, /model <name> = switch
+        elif t == "/modelinfo":  # read-only: show model details (no picker)
+            self.add("info", self.model_info_text())
+        elif t == "/model":  # no arg: open the model picker (falls back to details)
+            self.open_model_menu()
+        elif t.startswith("/model "):  # /model <name>: switch directly
             self.add("info", self.model_command(t.partition(" ")[2].strip()))
         elif t == "/compact":  # shrink the context now (background: it makes one LLM call)
             self.compact_command()

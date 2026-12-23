@@ -177,12 +177,20 @@ class ViewMixin:
         # vertical list). The menu rows take room from the content area, so the
         # whole footer block shifts down by n_menu.
         bm = getattr(self, "branch_menu", None)
+        mm = getattr(self, "model_menu", None)
         menu_rows = []
         if bm:
             menu_rows.append(f"\x1b[0;{_render.MUTED}m{fit(' tree from: arrows select · Enter cut here · d delete turn · Esc close', W)}\x1b[0m")
             sel = getattr(self, "branch_sel", 0)
             for i, (_, label) in enumerate(bm):
                 txt = fit(f"  {i + 1:>2}. {label}", W)
+                style = f"\x1b[0;1;{_render.ACCENT}m" if i == sel else f"\x1b[0;{_render.MUTED}m"
+                menu_rows.append(f"{style}{txt}{' ' * max(0, W - sw(txt))}\x1b[0m")
+        elif mm:  # /model picker: same vertical list, Enter switches the model
+            menu_rows.append(f"\x1b[0;{_render.MUTED}m{fit(' models: arrows select · Enter switch · Esc close', W)}\x1b[0m")
+            sel = getattr(self, "model_sel", 0)
+            for i, name in enumerate(mm):
+                txt = fit(f"  {i + 1:>2}. {name}", W)
                 style = f"\x1b[0;1;{_render.ACCENT}m" if i == sel else f"\x1b[0;{_render.MUTED}m"
                 menu_rows.append(f"{style}{txt}{' ' * max(0, W - sw(txt))}\x1b[0m")
         n_menu = len(menu_rows)
